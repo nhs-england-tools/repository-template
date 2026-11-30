@@ -10,8 +10,7 @@ on:
   push:
     branches: [main]
 
-permissions: {}
-
+# Keep a running publish for each branch until it finishes.
 # Runs queue in push order, so a release is never cancelled halfway or replaced
 # while waiting for the runner.
 concurrency:
@@ -19,11 +18,8 @@ concurrency:
   queue: max
   cancel-in-progress: false
 
-# semantic-release and its plugins for the plan and release jobs. Dependabot
-# cannot update them, so update them by hand after the seven-day cooldown in
-# docs/guides/template/Update_Dependencies.md. Keep them compatible with
-# @semantic-release/release-notes-generator 14, which needs
-# conventional-changelog-conventionalcommits 8.
+permissions: {}
+
 env:
   SEMANTIC_RELEASE_VERSION: 25.0.9
   SEMANTIC_RELEASE_PLUGINS: |
@@ -75,7 +71,7 @@ jobs:
         run: |
           make list-variables
 
-  # The authenticated dry run fixes the version before artefacts are published
+  # The authenticated dry run fixes the version before artefacts are published.
   plan:
     name: "🗓️ Plan the release"
     runs-on: ubuntu-26.04
@@ -117,10 +113,10 @@ jobs:
     runs-on: ubuntu-26.04
     permissions:
       contents: read
+    timeout-minutes: 3
     needs: [metadata, plan, release]
     # A stale run's release creates no tag, so there is nothing to publish
     if: needs.release.outputs.tag != ''
-    timeout-minutes: 3
     env:
       BUILD_DATETIME_LONDON: ${{ needs.metadata.outputs.build_datetime_london }}
       BUILD_DATETIME: ${{ needs.metadata.outputs.build_datetime }}
@@ -212,9 +208,9 @@ jobs:
     runs-on: ubuntu-26.04
     permissions:
       contents: read
+    timeout-minutes: 10
     needs: [metadata, plan]
     if: needs.plan.outputs.release == 'true'
-    timeout-minutes: 10
     outputs:
       version: ${{ steps.semantic-release.outputs.new_release_version }}
       tag: ${{ steps.semantic-release.outputs.new_release_git_tag }}

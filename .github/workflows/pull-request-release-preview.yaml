@@ -1,19 +1,21 @@
 name: "🏷️ Pull request title check"
 
-# Check the pull request title. The job name is fixed so a ruleset can require
-# it. See docs/guides/template/Publish_releases.md. A merge queue needs a
-# 'merge_group' trigger before this check can be required for it.
+# Check that the pull request title follows Conventional Commits. Keep the job
+# name stable so a ruleset can require it. A merge queue would also need a
+# 'merge_group' trigger. See docs/guides/template/Publish_releases.md.
 
 on:
   pull_request:
     types: [opened, reopened, synchronize, edited]
     branches: [main]
 
-permissions: {}
-
+# Group checks by pull request so only the latest title or change is checked.
+# A new run cancels any in-progress check for the same pull request.
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
   cancel-in-progress: true
+
+permissions: {}
 
 jobs:
   check-title:

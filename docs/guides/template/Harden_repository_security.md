@@ -104,11 +104,9 @@ make lint-security-readiness
 
 The target runs after `lint-pipeline-contract` in `make lint`. Its Make
 definition and pre-commit hook also follow the pipeline contract check. The
-commit-stage CI job declares `needs: check-pipeline-contract`, so it starts only
-after that job passes. The pre-commit hook always runs and shows output even
-when passing. Warnings do not block commits or CI, and CI emits warning
-annotations. `make test` exercises the rules but hides successful checker
-output.
+pre-commit hook always runs and shows output even when passing. Warnings do not
+block commits or CI, and CI emits warning annotations. `make test` exercises the
+rules but hides successful checker output.
 
 The check needs the existing `yq`, `jq` and `date` tools. It has no Docker
 fallback and makes no network requests. Use `make config` to install the

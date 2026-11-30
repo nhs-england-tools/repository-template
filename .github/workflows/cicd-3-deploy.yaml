@@ -1,5 +1,8 @@
 name: "🚀 CI/CD deploy"
 
+# Deploy the commit identified by a protected release tag on manual request.
+# Report the deployment outcome to the team.
+
 on:
   workflow_dispatch:
     inputs:
@@ -70,13 +73,16 @@ jobs:
           TAG: ${{ steps.tag.outputs.tag }}
         run: |
           make list-variables
+
   deploy:
     name: "🚀 Deploy to an environment"
     runs-on: ubuntu-26.04
     permissions:
       contents: read
-    needs: [metadata]
     timeout-minutes: 10
+    needs: [metadata]
+    # Allow one deployment to run at a time without cancelling it.
+    # A newer request replaces any pending deployment.
     concurrency:
       group: ${{ github.workflow }}
       queue: max
@@ -109,6 +115,7 @@ jobs:
         id: deploy
         run: |
           make deploy
+
   # Report the outcome of every job in needs, including failures.
   notify:
     name: "📣 Notify pipeline status"
