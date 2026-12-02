@@ -7,12 +7,6 @@ on:
         description: "This is the tag that is going to be deployed"
         required: true
 
-# Only one deployment runs at a time, and a running deployment is never
-# cancelled. When another starts, GitHub cancels the one that is waiting.
-concurrency:
-  group: ${{ github.workflow }}
-  cancel-in-progress: false
-
 permissions: {}
 
 jobs:
@@ -80,6 +74,9 @@ jobs:
       contents: read
     needs: [metadata]
     timeout-minutes: 10
+    concurrency:
+      group: ${{ github.workflow }}
+      cancel-in-progress: false
     env:
       BUILD_DATETIME_LONDON: ${{ needs.metadata.outputs.build_datetime_london }}
       BUILD_DATETIME: ${{ needs.metadata.outputs.build_datetime }}
