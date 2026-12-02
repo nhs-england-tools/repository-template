@@ -52,6 +52,8 @@ function main() {
     test-release-fails-closed-when-main-moved \
     test-release-fails-closed-when-the-api-rejects-the-token \
     test-release-reports-a-commit-it-cannot-fetch \
+    test-release-retries-a-failed-fetch-without-recreating-the-commit \
+    test-release-gives-up-on-a-fetch-that-keeps-failing \
     test-release-does-not-follow-redirects \
     test-release-reports-an-uncertain-server-error \
     test-plugin-imports-only-node-built-ins \
@@ -217,6 +219,41 @@ function test-release-reports-a-commit-it-cannot-fetch() {
   return 0
 }
 
+function test-release-retries-a-failed-fetch-without-recreating-the-commit() {
+
+  # Arrange
+  local oid
+  release-fixture 1.0.0
+  # Act
+  test-capture release-with-stub flaky-fetch
+  # Assert
+  assert-equal 0 "$TEST_STATUS" "$EXIT_STATUS_LABEL: $TEST_STDERR"
+  assert-equal 1 "$(wc -l < "$TEST_TMP/requests.log" | tr -d ' ')" 'one request'
+  oid="$(jq -r .oid < "$TEST_TMP/requests.log")"
+  assert-equal "$oid" "$(git -C "$TEST_TMP/repo" rev-parse HEAD)" 'local HEAD'
+  assert-contains "$TEST_STDOUT" "Created the GitHub-signed release commit $oid." 'success log'
+  assert-equal 2 "$(grep -c 'fetch --quiet --no-tags' "$TEST_TMP/git-trace.log")" 'one failed fetch, then one retry'
+
+  return 0
+}
+
+function test-release-gives-up-on-a-fetch-that-keeps-failing() {
+
+  # Arrange
+  release-fixture 1.0.0
+  # Act
+  test-capture release-with-stub unfetchable
+  # Assert
+  assert-not-equal-zero "$TEST_STATUS"
+  assert-contains "$TEST_STDERR" 'Do not rerun' 'do not rerun'
+  assert-contains "$TEST_STDERR" 'the-tag-does-not-exist' 'runbook link'
+  assert-equal 1 "$(wc -l < "$TEST_TMP/requests.log" | tr -d ' ')" 'one request'
+  assert-no-release-tag
+  assert-equal 3 "$(grep -c 'fetch --quiet --no-tags' "$TEST_TMP/git-trace.log")" 'three fetch attempts'
+
+  return 0
+}
+
 function test-release-does-not-follow-redirects() {
 
   # Arrange
@@ -337,7 +374,8 @@ function release-fixture() {
 
   local version="$1" subject="${2:-feat: add widget}" repo="$TEST_TMP/repo"
   test-isolate-path jq node
-  rm -rf "$repo" "$TEST_TMP/remote.git" "$TEST_TMP/requests.log" "$TEST_TMP/port" "$TEST_TMP/git-trace.log"
+  rm -rf "$repo" "$TEST_TMP/remote.git" "$TEST_TMP/requests.log" "$TEST_TMP/port" "$TEST_TMP/git-trace.log" \
+    "$TEST_TMP/requests.log.fetch-failures"
   git init -q -b main "$repo"
   mkdir -p "$repo/.git/info"
   printf '%s\n' /.releaserc >> "$repo/.git/info/exclude"
@@ -379,7 +417,8 @@ function release-config() {
 
 # Start the GraphQL stub, stop it when the shell exits, and run a release with
 # the stub as the GraphQL endpoint. Git commands are traced to
-# "$TEST_TMP/git-trace.log". Call it through test-capture.
+# "$TEST_TMP/git-trace.log". Fetches from the test remote run the pack-objects
+# hook from write-pack-objects-hook. Call it through test-capture.
 # Arguments:
 #   $1=[STUB_MODE]
 #   $@=[extra semantic-release arguments]
@@ -400,9 +439,42 @@ function release-with-stub() {
     return 1
   fi
   port="$(< "$TEST_TMP/port")"
+  write-pack-objects-hook
+  # Git drops GIT_CONFIG_COUNT for a local remote's upload-pack but keeps the
+  # global config, which may also set this hook
+  git config --file "$TEST_TMP/release.gitconfig" uploadpack.packObjectsHook "$TEST_TMP/pack-objects-hook"
   RELEASE_ENV=(GITHUB_TOKEN=test-token "GITHUB_REPOSITORY=$REPOSITORY"
-    "GITHUB_GRAPHQL_URL=http://127.0.0.1:$port/graphql" "GIT_TRACE=$TEST_TMP/git-trace.log")
+    "GITHUB_GRAPHQL_URL=http://127.0.0.1:$port/graphql" "GIT_TRACE=$TEST_TMP/git-trace.log"
+    "GIT_CONFIG_GLOBAL=$TEST_TMP/release.gitconfig")
   semantic-release-run "$TEST_TMP/repo" "file://$TEST_TMP/remote.git" "$@" || return "$?"
+
+  return 0
+}
+
+# Write "$TEST_TMP/pack-objects-hook", which the test remote runs instead of
+# 'git pack-objects' for every fetch. It fails the fetch while
+# "$TEST_TMP/requests.log.fetch-failures" holds 'all' or a count above zero,
+# taking one from the count, and otherwise runs 'git pack-objects'. The GraphQL
+# stub writes that file, so the failures follow the commit it creates.
+function write-pack-objects-hook() {
+
+  local hook="$TEST_TMP/pack-objects-hook"
+  {
+    printf '#!/usr/bin/env bash\n\nset -euo pipefail\n\nfailures=%q\n' \
+      "$TEST_TMP/requests.log.fetch-failures"
+    cat << 'EOF'
+if [[ -s "$failures" ]]; then
+  left="$(< "$failures")"
+  if [[ "$left" == all ]] || ((left > 0)); then
+    [[ "$left" == all ]] || printf '%s\n' "$((left - 1))" > "$failures"
+    echo 'Simulated fetch failure' >&2
+    exit 1
+  fi
+fi
+exec "$@"
+EOF
+  } > "$hook"
+  chmod +x "$hook"
 
   return 0
 }

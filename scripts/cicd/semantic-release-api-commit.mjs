@@ -12,6 +12,8 @@ const DEFAULT_GRAPHQL_URL = "https://api.github.com/graphql";
 const TIMEOUT_MS = 30_000;
 const MAX_RESPONSE_BYTES = 1024 * 1024;
 const MAX_DETAIL_LENGTH = 200;
+const FETCH_ATTEMPTS = 3;
+const FETCH_RETRY_DELAY_MS = 1000;
 const GIT_PATHS = ["/usr/bin/git", "/bin/git"];
 const TRAILING_SPACE = new Set([" ", "\t", "\v", "\f", "\r"]);
 const OID = /^[0-9a-f]{40}$/;
@@ -89,7 +91,7 @@ export async function prepare(pluginConfig, context) {
     expectedHeadOid: gitHead,
     fileChanges: { additions },
   });
-  checkOut(git, context.options.repositoryUrl, branch, gitHead, oid);
+  await checkOut(git, context.options.repositoryUrl, branch, gitHead, oid);
   logger.log(`Created the GitHub-signed release commit ${oid}.`);
 }
 
@@ -432,16 +434,9 @@ function redact(token, text) {
 // ==============================================================================
 // Local checkout
 
-function checkOut(git, repositoryUrl, branch, gitHead, oid) {
+async function checkOut(git, repositoryUrl, branch, gitHead, oid) {
   try {
-    git([
-      "fetch",
-      "--quiet",
-      "--no-tags",
-      "--",
-      repositoryUrl,
-      `refs/heads/${branch}`,
-    ]);
+    await fetchBranch(git, repositoryUrl, branch);
     git(["cat-file", "-e", "--end-of-options", `${oid}^{commit}`]);
     const parent = git([
       "rev-parse",
@@ -456,5 +451,28 @@ function checkOut(git, repositoryUrl, branch, gitHead, oid) {
     throw new Error(
       `GitHub created the release commit \`${oid}\` on \`${branch}\`, but this job could not check it out, so no tag was created. Do not rerun. Follow ${RUNBOOK}#the-tag-does-not-exist`,
     );
+  }
+}
+
+// Retry only the fetch. The commit already exists on GitHub, so the mutation
+// must never be sent again.
+async function fetchBranch(git, repositoryUrl, branch) {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      git([
+        "fetch",
+        "--quiet",
+        "--no-tags",
+        "--",
+        repositoryUrl,
+        `refs/heads/${branch}`,
+      ]);
+      return;
+    } catch (error) {
+      if (attempt >= FETCH_ATTEMPTS) throw error;
+      await new Promise((done) =>
+        setTimeout(done, FETCH_RETRY_DELAY_MS * attempt),
+      );
+    }
   }
 }

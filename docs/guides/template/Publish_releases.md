@@ -215,8 +215,11 @@ shared organisation secret. A later change will replace it with short-lived
 tokens from a central service.
 
 The plugin checks its settings in the plan job dry run, so missing settings fail
-there. It does not retry. If `main` moves during a release, the run fails
-without a tag and the newer run releases.
+there. It never sends the commit request twice. If `main` moves during a
+release, the run fails without a tag and the newer run releases. After GitHub
+creates the commit, the plugin fetches it up to three times, one and two seconds
+apart, and only then fails. It uses the commit SHA GitHub returned and checks
+its parent before it tags.
 
 ### Rulesets
 

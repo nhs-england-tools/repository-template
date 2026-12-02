@@ -1,7 +1,10 @@
 // Test double for the GitHub GraphQL createCommitOnBranch mutation. It
 // listens on 127.0.0.1 on a free port, writes the port to <port-file> and
 // appends every request as one JSON line to <request-log>. STUB_MODE picks the
-// answer: ok, stale, unauthorised, phantom, malformed, redirect or servererror.
+// answer: ok, stale, unauthorised, phantom, malformed, redirect, servererror,
+// flaky-fetch or unfetchable. The last two create the commit, then write
+// <request-log>.fetch-failures, which the test's pack-objects hook reads to fail
+// the next fetch or every fetch.
 //
 // Usage:
 //   $ STUB_MODE=ok node graphql-stub.mjs <bare-repo> <port-file> <request-log>
@@ -19,6 +22,7 @@ import { createServer } from "node:http";
 const [bareRepo, portFile, requestLog] = process.argv.slice(2);
 const mode = process.env.STUB_MODE ?? "ok";
 const indexFile = `${requestLog}.index`;
+const fetchFailuresFile = `${requestLog}.fetch-failures`;
 // Run git from a fixed, root-owned directory, like the plugin does
 const gitPath = ["/usr/bin/git", "/bin/git"].find((path) => existsSync(path));
 const bot = {
@@ -101,11 +105,21 @@ function fakeCommit(oid) {
   ];
 }
 
+// Arm the fetch failures only once the commit exists, as on GitHub
+function failFetches(result, failures) {
+  writeFileSync(fetchFailuresFile, `${failures}\n`);
+  return result;
+}
+
 function answer(request, input, port) {
   if (request.url === "/captured") return [418, { message: "captured" }];
   switch (mode) {
     case "ok":
       return createCommit(input);
+    case "flaky-fetch":
+      return failFetches(createCommit(input), "1");
+    case "unfetchable":
+      return failFetches(createCommit(input), "all");
     case "stale":
       return [
         200,
