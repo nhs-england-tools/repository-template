@@ -82,8 +82,8 @@ markers `[skip ci]`, `[ci skip]`, `[no ci]`, `[skip actions]`, `[actions skip]`,
 `[skip release]` and `[release skip]` in the title or description, in any case.
 The first five can stop the workflow. The last two exclude the squash commit
 from release analysis. Do not add a `skip-checks: true` trailer, because it can
-stop the workflow. The title check does not detect that trailer or skip-release
-markers written with unusual Unicode spaces.
+stop the workflow. The title check rejects that trailer and skip-release
+markers written with Unicode whitespace.
 
 Edit the title and the check runs again. You do not need a new commit. No
 predicted version or release notes preview is provided before the merge. Release
@@ -115,8 +115,8 @@ flowchart LR
   A[Pull request] --> B[Title check]
   B --> C[Squash merge to main]
   C --> D[Plan]
-  D -->|release due| E[Publish artefacts]
-  E --> F[Release]
+  D -->|release due| E[Release]
+  E --> F[Publish artefacts]
   F --> G[Notify]
   D -->|nothing to release| G
 ```
@@ -128,22 +128,23 @@ flowchart LR
 3. **`🗓️ Plan the release`.** The job creates the release App token and runs
    an authenticated semantic-release dry run to determine the version. A
    failure here publishes nothing in the current attempt.
-4. **`📦 Publish artefacts`.** The job runs `make publish` with `VERSION` set to
-   the planned version.
-5. **`🚀 Release`.** The job creates the App token, imports the signing key and
+4. **`🚀 Release`.** The job creates the App token, imports the signing key and
    runs semantic-release. semantic-release writes `VERSION`, pushes the signed
    release commit `chore(release): X.Y.Z [skip actions]`, pushes the `vX.Y.Z`
    tag and creates the GitHub Release. It comments on the released pull request
    and labels it.
+5. **`📦 Publish artefacts`.** The job checks out the release tag and runs
+   `make publish` with `VERSION` set to the released version. Artefacts are not
+   published until the release has claimed the source commit and version.
 6. **`📣 Notify pipeline status`.** Teams gets `PUBLISHED: Release vX.Y.Z` when
    a release is published, and a message for any failed job. See
    [Configure pipeline notifications](./Configure_pipeline_notifications.md).
 
-Concurrency never cancels a running publish run. It does not queue every push,
-though. GitHub keeps at most one pending run, cancels an older pending run when
-a newer one arrives and does not guarantee the order. See GitHub's
+Concurrency never cancels a running publish run. It queues up to 100 pending
+pushes with `queue: max`, in the order they started waiting. See GitHub's
 [concurrency documentation](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency).
-After several quick merges, check the latest publish run and its outcome.
+If more than 100 pushes wait, GitHub cancels additional runs. Check the latest
+publish run and its outcome after several quick merges.
 
 Deploy a release with the `🚀 CI/CD deploy` workflow and its `tag` input, for
 example `v1.2.0`. It accepts only full stable version tags in the protected
@@ -278,10 +279,13 @@ releases `0.1.0`. A breaking change still moves to `1.0.0`.
 
 ### Publish artefacts safely
 
-`📦 Publish artefacts` runs `make publish` before the release exists. If the
-release then fails, a rerun publishes again. If the run is superseded, the next
-run publishes newer content, maybe under the same version. Write `make publish`
-so that it is safe to repeat for the same version.
+`🚀 Release` creates and tags the release before `📦 Publish artefacts` runs.
+The publish job checks out that immutable tag, so a newer merge cannot cause
+the job to publish newer content under the earlier version. A failed publish
+leaves a release without its artefacts. Fix the cause and rerun the failed
+publish job. Write `make publish` so that it is safe to repeat for the same
+version, because a failed publish or rerun can leave some external artefacts
+behind.
 
 ### Publish a Docker image to Nexus
 
@@ -305,9 +309,9 @@ its service Makefile or named module target instead. See
 [Build Docker images](./Build_Docker_images.md#use-a-different-image-directory)
 and [Platform architecture](./Build_Docker_images.md#platform-architecture).
 
-The steps write the planned version to `$IMAGE_DIR/VERSION` in the job workspace
-only, then push that version and `latest`. The override is not part of the
-release commit and does not change the committed image `VERSION` file.
+The steps write the released version to `$IMAGE_DIR/VERSION` in the job
+workspace only, then push that version and `latest`. The override is not part of
+the release commit and does not change the committed image `VERSION` file.
 
 ## Recovery runbook 🩺
 
@@ -335,14 +339,13 @@ rerun may finish green without publishing anything. See
 "These release settings are empty: …"
 
 The signing key import in the release job lists the missing bot name, email, key
-or passphrase. The artefact job has already succeeded, so artefacts may exist.
-The release job has not run semantic-release in this attempt.
+or passphrase. The artefact job has not run in this attempt, so this attempt has
+not published artefacts.
 
 A missing App ID or private key can also cause
 `🔐 Create the release App token` to fail. In the plan job,
 read the `🔐 Create the release App token` step log. The same applies in the
-`🚀 Release` job.
-Artefacts may already exist.
+`🚀 Release` job. Artefacts from an earlier attempt may already exist.
 
 Fix any incorrect repository overrides. If a required
 [organisation value](#organisation-values) is missing, ask an organisation admin
@@ -363,9 +366,9 @@ rulesets on `main` and `v*` tags.
 
 ### Signing key import failed
 
-The release job runs `import-signing-key.sh` after the artefact job succeeds and
-before semantic-release runs. Artefacts may exist. Fix the cause, then use
-**Re-run failed jobs**.
+The release job runs `import-signing-key.sh` before semantic-release runs. The
+artefact job has not run in this attempt. Fix the cause, then use **Re-run
+failed jobs**.
 
 - "…has no secret key for the email '…'…": set `GIT_SIGNING_BOT_EMAIL` to the
   key email. If the secret holds only a public key, export the secret key with
@@ -392,8 +395,9 @@ The authenticated dry run in the plan job checks that the token can push. It
 uses `git push --dry-run`, which sends no update, so it cannot prove that the
 real release commit or tag will pass every ruleset. A ruleset rejection can
 therefore first appear here. If no release commit reached `main`, fix the cause,
-then use **Re-run failed jobs**. Artefacts may already exist. If the release
-commit reached `main`, check the exact planned version tag vX.Y.Z on GitHub in
+then use **Re-run failed jobs**. This attempt has not published artefacts. If
+the release commit reached `main`, check the exact planned version tag vX.Y.Z on
+GitHub in
 **Code** > **Tags**, not in local tags. If it is missing, stop and follow
 [The tag does not exist](#the-tag-does-not-exist) without rerunning. If the
 lookup fails or you cannot verify access, stop and escalate to the repository
@@ -452,10 +456,11 @@ GitHub Release from the existing tag. This does not create or move a tag.
 ### Partial image tags in Nexus
 
 When the Nexus example is enabled and a push fails, some image tags may exist in
-Nexus without a GitHub Release. `latest` may point at the unreleased image. Look
-at the tags for the planned version before a rerun. If the Nexus repository
-blocks redeploys, remove the partial tag under your Nexus policy. Then use
-**Re-run failed jobs**.
+Nexus for a GitHub Release whose publish job failed. `latest` may point at the
+partial image. Look at the tags for the released version before a rerun. If a
+newer release has published since, a rerun moves `latest` back to the older
+image. If the Nexus repository blocks redeploys, remove the partial tag under
+your Nexus policy. Then use **Re-run failed jobs**.
 
 ### Re-run with debug logging
 

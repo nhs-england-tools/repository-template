@@ -38,7 +38,46 @@ function main() {
     test-publish-plan-uses-one-authenticated-dry-run \
     test-publish-release-reports-the-semantic-release-tag \
     test-publish-plan-blocks-artefacts-on-check-failures \
+    test-publish-queues-and-publishes-the-released-commit \
+    test-deploy-queues-all-runs \
     test-lifecycle-workflows-propagate-target-failures
+
+  return 0
+}
+
+# shellcheck disable=SC2016 # GitHub expressions, not shell ones
+function test-publish-queues-and-publishes-the-released-commit() {
+
+  # Arrange
+  test-isolate-path yq
+  local workflow=.github/workflows/cicd-2-publish.yaml
+  # Act
+  local needs release_needs queue checkout version
+  needs="$(yq -r '.jobs.publish-artefacts.needs[]' "$workflow")"
+  release_needs="$(yq -r '.jobs.release.needs[]' "$workflow")"
+  queue="$(yq -r '.concurrency.queue' "$workflow")"
+  checkout="$(yq -r '.jobs.publish-artefacts.steps[] | select(.name == "📥 Checkout the released commit") | .with.ref' "$workflow")"
+  version="$(yq -r '.jobs.publish-artefacts.env.VERSION' "$workflow")"
+  # Assert
+  assert-contains "$needs" 'release' 'publication waits for the release'
+  assert-not-contains "$release_needs" 'publish-artefacts' 'release does not wait for publication'
+  assert-equal max "$queue" 'publish queues pending runs'
+  assert-equal 'refs/tags/${{ needs.release.outputs.tag }}' "$checkout" 'publication checks out the released tag'
+  assert-equal '${{ needs.release.outputs.version }}' "$version" 'publication uses the released version'
+
+  return 0
+}
+
+function test-deploy-queues-all-runs() {
+
+  # Arrange
+  test-isolate-path yq
+  local workflow=.github/workflows/cicd-3-deploy.yaml
+  # Act
+  local queue
+  queue="$(yq -r '.jobs.deploy.concurrency.queue' "$workflow")"
+  # Assert
+  assert-equal max "$queue" 'deploy queues pending runs'
 
   return 0
 }
@@ -169,7 +208,7 @@ function test-publish-plan-uses-one-authenticated-dry-run() {
   assert-equal 'permission-contents=write' "$permissions" 'dry run proves push access only'
   assert-equal true "$dry_run" 'planning is a dry run'
   assert-equal '${{ steps.app-token.outputs.token }}' "$token" 'dry run uses the App token'
-  assert-equal '${{ steps.verify.outputs.new_release_version }}' "$version" 'artefacts use the dry-run version'
+  assert-equal '${{ steps.verify.outputs.new_release_version }}' "$version" 'plan exports the predicted version'
   assert-equal '${{ steps.verify.outputs.new_release_published }}' "$due" 'only planned releases publish'
 
   return 0
@@ -292,7 +331,8 @@ function test-publish-plan-blocks-artefacts-on-check-failures() {
   assert-equal 'false' "$(yq -r '.continue-on-error // false' <<< "$verify")" 'dry-run failure fails the plan'
   assert-equal 'false' "$(yq -r '.jobs.plan.continue-on-error // false' "$workflow")" 'plan failure stops dependent jobs'
   assert-equal 'plan' "$(yq -r '.jobs.publish-artefacts.needs[] | select(. == "plan")' "$workflow")" 'publication needs plan'
-  assert-equal "needs.plan.outputs.release == 'true'" "$(yq -r '.jobs.publish-artefacts.if' "$workflow")" 'publication requires release'
+  assert-equal 'release' "$(yq -r '.jobs.publish-artefacts.needs[] | select(. == "release")' "$workflow")" 'publication needs release'
+  assert-equal "needs.release.outputs.tag != ''" "$(yq -r '.jobs.publish-artefacts.if' "$workflow")" 'publication requires a created release tag'
 
   return 0
 }

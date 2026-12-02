@@ -1,8 +1,8 @@
 name: "📦 CI/CD publish"
 
 # Release every push to 'main' that semantic-release finds a release for. The
-# 'plan' job fixes the version, 'publish-artefacts' publishes the artefacts
-# under it, and 'release' creates the release commit, tag and GitHub Release.
+# 'plan' job fixes the version, 'release' claims the commit and creates the
+# release tag, then 'publish-artefacts' publishes the artefacts from that tag.
 # A push that does not release finishes green and notifies nobody. See
 # docs/guides/template/Publish_releases.md.
 
@@ -12,9 +12,11 @@ on:
 
 permissions: {}
 
-# Runs queue in push order, so a release is never cancelled halfway
+# Runs queue in push order, so a release is never cancelled halfway or replaced
+# while waiting for the runner.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
+  queue: max
   cancel-in-progress: false
 
 # semantic-release and its plugins for the plan and release jobs. Dependabot
@@ -109,15 +111,16 @@ jobs:
           GITHUB_TOKEN: ${{ steps.app-token.outputs.token }}
           DEBUG: ${{ runner.debug == '1' && 'semantic-release:*' || '' }}
 
-  # Runs before the release, so 'make publish' must be safe to repeat for the
-  # same version
+  # Runs after the release has claimed the source commit and version. The
+  # published artefacts therefore come from an immutable release tag.
   publish-artefacts:
     name: "📦 Publish artefacts"
     runs-on: ubuntu-26.04
     permissions:
       contents: read
-    needs: [metadata, plan]
-    if: needs.plan.outputs.release == 'true'
+    needs: [metadata, plan, release]
+    # A stale run's release creates no tag, so there is nothing to publish
+    if: needs.release.outputs.tag != ''
     timeout-minutes: 3
     env:
       BUILD_DATETIME_LONDON: ${{ needs.metadata.outputs.build_datetime_london }}
@@ -127,10 +130,12 @@ jobs:
       MISE_VERSION: ${{ needs.metadata.outputs.mise_version }}
       NODEJS_VERSION: ${{ needs.metadata.outputs.nodejs_version }}
       PYTHON_VERSION: ${{ needs.metadata.outputs.python_version }}
+      VERSION: ${{ needs.release.outputs.version }}
     steps:
-      - name: "📥 Checkout code"
+      - name: "📥 Checkout the released commit"
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: refs/tags/${{ needs.release.outputs.tag }}
           persist-credentials: false
       - name: "🧰 Set up mise"
         uses: jdx/mise-action@90f833d396d0cc3674b631d2d225e306476c303a # v5.2.10
@@ -141,15 +146,11 @@ jobs:
           cache: false
           github_token: ${{ secrets.GITHUB_TOKEN }}
       - name: "📥 Get the artefacts"
-        env:
-          VERSION: ${{ needs.plan.outputs.version }}
         run: |
           echo "Getting the artefacts created by the build stage ..."
           # Template placeholder: connect the project's build artifact handoff.
       - name: "📦 Publish project artefacts"
         id: publish
-        env:
-          VERSION: ${{ needs.plan.outputs.version }}
         run: |
           make publish
       # Example: publish a Docker image to a Nexus registry. Before enabling
@@ -167,17 +168,14 @@ jobs:
       # - Raise this job's 'timeout-minutes', because building and pushing an
       #   image takes longer than the 3 minutes the placeholder needs.
       # The helper writes '.version' in IMAGE_DIR, builds with the repository
-      # root as the Docker context, and pushes the planned version and
+      # root as the Docker context, and pushes the released version and
       # 'latest'. A service with its own context or a module-scoped platform
       # uses its service Makefile or named module target instead, see
       # docs/guides/template/Build_Docker_images.md. A failed push can leave
-      # some image tags in Nexus without a GitHub Release, so inspect them
-      # before a rerun. Nexus uses its own credentials, so this job needs no
-      # GitHub 'packages: write' permission.
-      # - name: "📥 Checkout code"
-      #   uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      #   with:
-      #     persist-credentials: false
+      # some image tags in Nexus for a release whose publish job failed, so
+      # inspect them before a rerun. Nexus uses its own credentials, so this
+      # job needs no GitHub 'packages: write' permission. The steps reuse the
+      # release tag checkout above, so do not add another checkout.
       # - name: "🔓 Log in to Nexus"
       #   env:
       #     DOCKER_CONFIG: ${{ runner.temp }}/docker-config
@@ -191,7 +189,7 @@ jobs:
       # - name: "🐳 Build and push the image"
       #   env:
       #     DOCKER_CONFIG: ${{ runner.temp }}/docker-config
-      #     VERSION: ${{ needs.plan.outputs.version }}
+      #     VERSION: ${{ needs.release.outputs.version }}
       #     IMAGE_NAME: "[sample-url]/example/image-name"
       #     IMAGE_DIR: path/to/image-directory
       #     IMAGE_TITLE: "Example image"
@@ -214,7 +212,7 @@ jobs:
     runs-on: ubuntu-26.04
     permissions:
       contents: read
-    needs: [metadata, plan, publish-artefacts]
+    needs: [metadata, plan]
     if: needs.plan.outputs.release == 'true'
     timeout-minutes: 10
     outputs:

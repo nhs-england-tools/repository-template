@@ -37,8 +37,8 @@ function main() {
     test-title-check-rejects-skip-marker-in-title \
     test-title-check-rejects-skip-marker-in-body \
     test-title-check-rejects-release-suppression \
-    test-title-check-ignores-release-suppression-with-unicode-spaces \
-    test-title-check-ignores-skip-trailer \
+    test-title-check-rejects-release-suppression-with-unicode-spaces \
+    test-title-check-rejects-skip-trailer \
     test-title-check-accepts-non-directive-trailers \
     test-title-check-fails-without-title \
     test-title-check-writes-summary-on-failure \
@@ -68,22 +68,35 @@ function test-title-check-rejects-release-suppression() {
   return 0
 }
 
-function test-title-check-ignores-release-suppression-with-unicode-spaces() {
+function test-title-check-rejects-release-suppression-with-unicode-spaces() {
 
-  # Act
-  title-check-run PR_TITLE=$'fix: correct export [skip\xc2\xa0release]'
-  # Assert
-  assert-equal 0 "$TEST_STATUS" "$EXIT_STATUS_LABEL: $TEST_STDERR"
+  # Arrange
+  # JavaScript '\s', which semantic-release uses, matches all of these
+  local body
+  for body in $'[skip\xc2\xa0release]' $'[skip\xef\xbb\xbfrelease]' \
+    $'[skip\nrelease]' $'[release\r\nskip]' $'[skip\trelease]'; do
+    # Act
+    title-check-run PR_TITLE='fix: correct export' PR_BODY="$body"
+    # Assert
+    assert-equal 1 "$TEST_STATUS" "$EXIT_STATUS_LABEL for $(printf '%q' "$body")"
+  done
 
   return 0
 }
 
-function test-title-check-ignores-skip-trailer() {
+function test-title-check-rejects-skip-trailer() {
 
-  # Act
-  title-check-run PR_TITLE='fix: correct export' PR_BODY=$'Explanation\n\n\nskip-checks: true'
-  # Assert
-  assert-equal 0 "$TEST_STATUS" "$EXIT_STATUS_LABEL: $TEST_STDERR"
+  # Arrange
+  local body
+  for body in $'Explanation\n\n\nskip-checks: true' $'Explanation\n\n\nskip-checks:true' \
+    $'Explanation\n\n\nSigned-off-by: A <a@example.com>\nskip-checks: true' \
+    $'Explanation\r\n\r\n\r\nskip-checks: true\r\n'; do
+    # Act
+    title-check-run PR_TITLE='fix: correct export' PR_BODY="$body"
+    # Assert
+    assert-equal 1 "$TEST_STATUS" "$EXIT_STATUS_LABEL for $(printf '%q' "$body")"
+    assert-contains "$TEST_STDERR" 'skip-checks' "diagnostic for $(printf '%q' "$body")"
+  done
 
   return 0
 }
@@ -93,7 +106,8 @@ function test-title-check-accepts-non-directive-trailers() {
   # Arrange
   local body
   for body in 'skip-checks: false' $'Explanation\nskip-checks: true' \
-    $'Explanation\n\n\nskip-checks: true\nOther: value'; do
+    $'Explanation\n\n\nskip-checks: true\nOther: value' \
+    $'Explanation\n\n\nNot a trailer line\nskip-checks: true'; do
     # Act
     title-check-run PR_TITLE='fix: correct export' PR_BODY="$body"
     # Assert

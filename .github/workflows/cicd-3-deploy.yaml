@@ -79,6 +79,7 @@ jobs:
     timeout-minutes: 10
     concurrency:
       group: ${{ github.workflow }}
+      queue: max
       cancel-in-progress: false
     env:
       BUILD_DATETIME_LONDON: ${{ needs.metadata.outputs.build_datetime_london }}

@@ -69,10 +69,17 @@ function main() {
 #   $1=[text to search]
 function find-skip-marker() {
 
-  local text="${1,,}" marker
-  local release_pattern='\[(skip[[:space:]]+release|release[[:space:]]+skip)\]'
-  if [[ "$text" =~ $release_pattern ]]; then
-    printf '%s\n' "${BASH_REMATCH[0]}"
+  local text="${1,,}" marker pair
+  # Match the whole text, like semantic-release, so a marker can span lines.
+  # PCRE '\s' in UTF-8 mode lacks U+FEFF, which JavaScript '\s' includes.
+  for pair in 'skip release' 'release skip'; do
+    if LC_ALL=C.UTF-8 grep -qzPi "\\[${pair% *}[\\s\\x{feff}]+${pair#* }\\]" <<< "$text"; then
+      printf '[%s]\n' "$pair"
+      return 0
+    fi
+  done
+  if marker="$(find-skip-checks-trailer "$text")"; then
+    printf '%s\n' "$marker"
     return 0
   fi
   for marker in "${SKIP_MARKERS[@]}"; do
@@ -81,6 +88,37 @@ function find-skip-marker() {
       return 0
     fi
   done
+
+  return 1
+}
+
+# Print the 'skip-checks: true' trailer when GitHub would honour it, and fail
+# otherwise. GitHub reads it as the last line of a trailer block that follows
+# two empty lines.
+# Arguments:
+#   $1=[lowercase text to search]
+function find-skip-checks-trailer() {
+
+  local blank_lines=0 in_block=false line last=''
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    line="${line%$'\r'}"
+    if [[ -z "${line//[[:space:]]/}" ]]; then
+      ((blank_lines += 1))
+      continue
+    fi
+    if ((blank_lines >= 2)); then
+      in_block=true
+    elif ((blank_lines == 1)); then
+      in_block=false
+    fi
+    [[ "$line" =~ ^[[:alnum:]-]+: ]] || in_block=false
+    blank_lines=0
+    last="$line"
+  done <<< "$1"
+  if [[ "$in_block" == true && "$last" =~ ^skip-checks:[[:blank:]]?true[[:blank:]]*$ ]]; then
+    printf '%s\n' "$last"
+    return 0
+  fi
 
   return 1
 }
