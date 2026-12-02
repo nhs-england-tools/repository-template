@@ -2,9 +2,9 @@
 
 set -euo pipefail
 
-# Lint repository shell scripts with ShellCheck, configured by
-# './scripts/config/shellcheckrc'. It runs in Docker by default, or natively
-# when FORCE_USE_DOCKER=false and ShellCheck is installed. It also fails
+# Lint repository shell scripts with ShellCheck and its discovered repository
+# configuration. It runs in Docker by default, or natively when
+# FORCE_USE_DOCKER=false and ShellCheck is installed. It also fails
 # full-line comments longer than 80 characters in shell scripts and '*.mk'
 # files, except lines with a URL and the shebang.
 #
@@ -66,9 +66,6 @@ set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/git-files.lib.sh"
 # shellcheck disable=SC1091
 source "$(dirname "${BASH_SOURCE[0]}")/../docker/docker.lib.sh"
-
-# Relative to the repository root, the working directory in both run modes
-readonly SHELLCHECK_RCFILE=scripts/config/shellcheckrc
 
 # Lint the selected shell scripts natively or in Docker.
 function main() {
@@ -339,7 +336,7 @@ function run-shellcheck-all() {
   shift 3
   run-shellcheck-groups-in-parallel "$runner" "$graph_paths_name" "$dependency_graph_name" "$@" && return 0
   local rc=0
-  "$runner" --rcfile="$SHELLCHECK_RCFILE" -- "$@" || rc=$?
+  "$runner" -P SCRIPTDIR -- "$@" || rc=$?
 
   return "$rc"
 }
@@ -371,7 +368,7 @@ function run-shellcheck-groups-in-parallel() {
       wait "${pids[0]}" || rc=1
       pids=("${pids[@]:1}")
     fi
-    "$runner" --rcfile="$SHELLCHECK_RCFILE" -f quiet -- "${inputs[@]}" > /dev/null 2>&1 &
+    "$runner" -P SCRIPTDIR -f quiet -- "${inputs[@]}" > /dev/null 2>&1 &
     pids+=("$!")
   done < <(print-shell-script-groups "$graph_paths_name" "$dependency_graph_name" "${files[@]}")
   for pid in "${pids[@]}"; do

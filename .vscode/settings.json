@@ -1,7 +1,8 @@
 {
   "markdownlint.configFile": "scripts/config/markdownlint.yaml",
   "shellcheck.customArgs": [
-    "--rcfile=scripts/config/shellcheckrc"
+    "-P",
+    "SCRIPTDIR"
   ],
   "shellcheck.useWorkspaceRootAsCwd": true
 }

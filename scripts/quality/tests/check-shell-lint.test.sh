@@ -6,8 +6,8 @@ set -euo pipefail
 # Test suite for the ShellCheck wrapper script. Tests use scratch repositories,
 # real Git for file-listing and conflict-index cases, and GNU Make for target
 # cases. GNU Make and Git are required. ShellCheck and Docker calls are
-# stubbed, so neither tool nor a Docker daemon is needed. One test runs the
-# real ShellCheck when it is installed and is skipped otherwise.
+# stubbed, so no Docker daemon is needed. Source resolution and configuration
+# discovery are also checked with real ShellCheck.
 #
 # Usage:
 #   $ ./scripts/quality/tests/check-shell-lint.test.sh
@@ -21,7 +21,7 @@ source "$(dirname "${BASH_SOURCE[0]}")/../../tests/test.lib.sh"
 source "$(dirname "${BASH_SOURCE[0]}")/quality-test.lib.sh"
 
 readonly EXIT_STATUS_LABEL='exit status'
-readonly SHELLCHECK_RCFILE_OPTION='--rcfile=scripts/config/shellcheckrc'
+readonly SHELLCHECK_SOURCE_PATH=SCRIPTDIR
 
 # Set up the suite fixtures and run every test.
 function main() {
@@ -58,6 +58,7 @@ function main() {
     test-check-shell-lint-scoped-mode-checks-changed-make-comments \
     test-check-shell-lint-scoped-mode-checks-only-changed-script-comments \
     test-check-shell-lint-scoped-mode-includes-library-for-real-shellcheck \
+    test-check-shell-lint-honours-repository-and-directory-config \
     test-check-shell-lint-all-passes-awkward-names-intact \
     test-check-shell-lint-all-skips-deleted-untracked-and-ignored-files \
     test-check-shell-lint-all-fails-when-git-ls-files-fails \
@@ -513,7 +514,7 @@ function test-check-shell-lint-scoped-mode-includes-library-for-real-shellcheck(
   git add scripts/test-lib.sh scripts/check.sh
   git commit --amend -q --no-edit
   # shellcheck disable=SC2016
-  printf '#!/usr/bin/env bash\nsource ./scripts/test-lib.sh\nprintf "%%s\\n" "$SHARED_VALUE"\n' > scripts/check.sh
+  printf '#!/usr/bin/env bash\nsource "$(dirname "${BASH_SOURCE[0]}")/test-lib.sh"\nprintf "%%s\\n" "$SHARED_VALUE"\n' > scripts/check.sh
   # Act and assert that ShellCheck reports the source was not followed alone.
   test-capture shellcheck -- scripts/check.sh
   assert-equal 1 "$TEST_STATUS" "$EXIT_STATUS_LABEL without following the source"
@@ -523,6 +524,32 @@ function test-check-shell-lint-scoped-mode-includes-library-for-real-shellcheck(
   # Assert
   assert-equal "" "$TEST_STDOUT$TEST_STDERR" "no ShellCheck diagnostics with source context"
   assert-equal 0 "$TEST_STATUS" "$EXIT_STATUS_LABEL with source context"
+
+  return 0
+}
+
+function test-check-shell-lint-honours-repository-and-directory-config() {
+
+  # Arrange
+  if ! (cd "$TEST_REPO_ROOT" && shellcheck --version) > /dev/null 2>&1; then
+    echo "skipped: shellcheck is not installed"
+    return 0
+  fi
+  test-isolate-path shellcheck
+  quality-create-fixture-repo scripts/review-config.sh
+  cd "$TEST_TMP/repo"
+  # shellcheck disable=SC2016
+  printf '#!/usr/bin/env bash\nvalue="$1"\nprintf "%%s\\n" $value\n' > scripts/review-config.sh
+  local config
+  for config in .shellcheckrc scripts/.shellcheckrc; do
+    printf 'disable=SC2086\n' > "$config"
+    # Act
+    test-capture env check=working-tree-changes ./scripts/quality/check-shell-lint.sh
+    # Assert
+    assert-equal 0 "$TEST_STATUS" "$EXIT_STATUS_LABEL with $config"
+    assert-equal "" "$TEST_STDOUT$TEST_STDERR" "configuration suppresses SC2086"
+    rm "$config"
+  done
 
   return 0
 }
@@ -673,7 +700,7 @@ function test-check-shell-lint-all-runs-the-full-call-when-grouping-fails() {
   quality-create-fixture-repo scripts/keep.sh
   test-isolate-path
   # shellcheck disable=SC2016
-  test-stub shellcheck 'if [[ "${2:-}" == "-f" ]]; then exit 1; fi'
+  test-stub shellcheck 'if [[ " $* " == *" -f quiet "* ]]; then exit 1; fi'
   cd "$TEST_TMP/repo"
   # Act
   test-capture env check=all ./scripts/quality/check-shell-lint.sh
@@ -1282,12 +1309,12 @@ function check-shell-lint-quote-line() {
   return 0
 }
 
-# Print a ShellCheck call line with the repository's configuration file.
+# Print a ShellCheck call line with script-relative source lookup.
 # Arguments:
-#   $@=[ShellCheck arguments after the configuration file]
+#   $@=[ShellCheck arguments after the source path]
 function check-shell-lint-call-line() {
 
-  check-shell-lint-quote-line "$SHELLCHECK_RCFILE_OPTION" "$@"
+  check-shell-lint-quote-line -P "$SHELLCHECK_SOURCE_PATH" "$@"
 
   return 0
 }
@@ -1324,7 +1351,7 @@ function check-shell-lint-assert-full-call-last() {
   local expected
   expected="$(check-shell-lint-call-line -- "$@")"
   assert-equal "$expected" "$(test-stub-calls shellcheck | tail -n 1)" "the last shellcheck call"
-  assert-equal 1 "$(test-stub-calls shellcheck | grep -c "^$SHELLCHECK_RCFILE_OPTION -- " || true)" "number of full shellcheck calls"
+  assert-equal 1 "$(test-stub-calls shellcheck | grep -c "^-P $SHELLCHECK_SOURCE_PATH -- " || true)" "number of full shellcheck calls"
 
   return 0
 }
@@ -1337,7 +1364,7 @@ function check-shell-lint-docker-run-line() {
 
   check-shell-lint-quote-line run --rm --platform linux/amd64 --network none \
     --volume "$TEST_TMP/repo:/workdir:ro" --workdir /workdir "$SHELLCHECK_IMAGE" \
-    "$SHELLCHECK_RCFILE_OPTION" "$@"
+    -P "$SHELLCHECK_SOURCE_PATH" "$@"
 
   return 0
 }

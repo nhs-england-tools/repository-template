@@ -60,6 +60,8 @@ function main() {
     test-quality-gate-keeps-atomic-run-on-encoding-failure \
     test-quality-gate-keeps-atomic-run-on-publication-failure \
     test-quality-gate-prunes-concurrent-same-session-history \
+    test-quality-gate-old-state-cleanup-tolerates-disappearing-files \
+    test-quality-gate-old-state-cleanup-reports-real-errors \
     test-quality-gate-note-hook-uses-explicit-provenance \
     test-quality-gate-classifies-session-provenance \
     test-quality-gate-records-comparison-fallback \
@@ -840,6 +842,48 @@ function test-quality-gate-prunes-concurrent-same-session-history() {
   assert-equal 50 "$(find "$RACE_DIR" -name "$HISTORY_JSON_PATTERN" | wc -l | tr -d ' ')" "same-session pruning does not over-delete"
   assert-equal '' "$(< "$TEST_TMP/first.err")$(< "$TEST_TMP/second.err")" "idempotent pruning has no spurious warnings"
   assert-file-exists "$RACE_DIR/0000000000000002-old.json"
+
+  return 0
+}
+
+function test-quality-gate-old-state-cleanup-tolerates-disappearing-files() {
+
+  # Arrange
+  gate-create-repo
+  # shellcheck source=scripts/quality/quality-gate.sh
+  source <(sed "$SCRIPT_MAIN_STRIP_PATTERN" "$SCRIPT")
+  local state="$TEST_TMP/state"
+  mkdir "$state"
+  touch "$state/old" "$state/recent"
+  touch -t 200001010000 "$state/old"
+  REAL_FIND="$(readlink -f "$(command -v find)")"
+  export REAL_FIND
+  # Simulate a file disappearing after find reads the directory.
+  test-stub find 'if [[ " $* " != *" -ignore_readdir_race "* ]]; then echo "find: temporary file: No such file or directory" >&2; exit 1; fi; exec "$REAL_FIND" "$@"'
+  # Act
+  test-capture remove-old-state "$state"
+  # Assert
+  assert-equal 0 "$TEST_STATUS" "$EXIT_STATUS_LABEL"
+  assert-equal '' "$TEST_STDERR" "concurrent removal needs no warning"
+  assert-file-not-exists "$state/old"
+  assert-file-exists "$state/recent"
+
+  return 0
+}
+
+function test-quality-gate-old-state-cleanup-reports-real-errors() {
+
+  # Arrange
+  gate-create-repo
+  # shellcheck source=scripts/quality/quality-gate.sh
+  source <(sed "$SCRIPT_MAIN_STRIP_PATTERN" "$SCRIPT")
+  test-stub find 'echo "find: permission denied" >&2; exit 1'
+  # Act
+  test-capture remove-old-state "$TEST_TMP/state"
+  # Assert
+  assert-equal 0 "$TEST_STATUS" "$EXIT_STATUS_LABEL"
+  assert-contains "$TEST_STDERR" "find: permission denied"
+  assert-contains "$TEST_STDERR" "cannot remove old state files"
 
   return 0
 }

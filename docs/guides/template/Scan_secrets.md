@@ -20,6 +20,13 @@ repositories. This template's scanner checks commit history by default. Set
 `check=all` to check staged changes, the working tree and commits on the current
 branch instead.
 
+The scanner runs in Docker by default. Git-dependent modes mount both the
+worktree's Git metadata and the shared repository metadata read-only, so linked
+Git worktrees are supported too. Before scanning, Git must successfully read the
+requested history or staged diff inside the container. Unreadable data fails the
+check rather than reporting a successful scan. The plain-file
+`working-tree-changes` mode does not require commit history.
+
 ## Key files 📁
 
 - [`scan-secrets.sh`](../../../scripts/quality/scan-secrets.sh): A shell script

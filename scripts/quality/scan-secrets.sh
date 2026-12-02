@@ -26,6 +26,7 @@ set -euo pipefail
 #   0 - No leaks present
 #   1 - Leaks encountered
 #   126 - The check mode is not recognised
+#   Other - Git, Gitleaks, Docker or image pull failures
 #
 # Check modes:
 #   all                   # staged-changes, working-tree-changes and branch
@@ -88,7 +89,7 @@ function run-check() {
     run-gitleaks-natively "${args[@]}" || return "$?"
   else
     get-gitleaks-args args "$check" /workdir || return "$?"
-    run-gitleaks-in-docker /workdir "${args[@]}" || return "$?"
+    run-gitleaks-in-docker /workdir "$check" "${args[@]}" || return "$?"
   fi
 
   return 0
@@ -169,20 +170,58 @@ function run-gitleaks-natively() {
 # Run Gitleaks in a Docker container.
 # Arguments:
 #   $1=[directory to mount as a volume]
+#   $2=[check mode]
 #   $@=[Gitleaks arguments]
 function run-gitleaks-in-docker() {
 
-  local dir="$1"
-  shift
+  local dir="$1" check="$2" git_dir common_dir rc=0 i
+  shift 2
+  local -a scan_args=("$@") git_args=()
+  local -a docker_args=(run --rm --platform "$DOCKER_PLATFORM"
+    --network none --volume "$PWD:$dir:ro" --workdir "$dir")
+  if [[ "$check" != working-tree-changes ]]; then
+    git_dir="$(git rev-parse --absolute-git-dir)" || return "$?"
+    common_dir="$(git rev-parse --path-format=absolute --git-common-dir)" || return "$?"
+    # Linked worktrees keep their index and shared history outside the checkout.
+    docker_args+=(--volume "$git_dir:/gitdir:ro"
+      --volume "$common_dir:/gitcommon:ro"
+      --env GIT_DIR=/gitdir --env GIT_COMMON_DIR=/gitcommon
+      --env "GIT_WORK_TREE=$dir")
+    # Match the Git command used by Gitleaks, including the requested range.
+    case "$check" in
+      staged-changes) git_args=(diff -U0 --no-ext-diff --staged .) ;;
+      whole-history) git_args=(log -p -U0 --full-history --all --diff-filter=tuxdb) ;;
+      last-commit) git_args=(log -p -U0 -1) ;;
+      branch)
+        for ((i = 0; i < ${#scan_args[@]}; i++)); do
+          if [[ "${scan_args[i]}" == --log-opts && $((i + 1)) -lt ${#scan_args[@]} ]]; then
+            git_args=(log -p -U0 "${scan_args[i+1]}")
+            break
+          fi
+        done
+        if [[ ${#git_args[@]} -eq 0 ]]; then
+          print-diagnostic error "Missing Git history range for secret scanning"
+          return 1
+        fi
+        ;;
+      *)
+        print-diagnostic error "Unrecognised check mode: '$check'"
+        return 126
+        ;;
+    esac
+  fi
 
   local image
   image=$(name=ghcr.io/gitleaks/gitleaks docker-get-image-version-and-pull) || return "$?"
-  docker run --rm --platform "$DOCKER_PLATFORM" \
-    --network none \
-    --volume "$PWD:$dir:ro" \
-    --workdir "$dir" \
-    "$image" \
-      "$@" || return "$?"
+  if [[ "$check" != working-tree-changes ]]; then
+    docker "${docker_args[@]}" --entrypoint git "$image" \
+      "${git_args[@]}" > /dev/null || rc=$?
+    if [[ $rc -ne 0 ]]; then
+      print-diagnostic error "Cannot read Git history in the secret-scanning container"
+      return "$rc"
+    fi
+  fi
+  docker "${docker_args[@]}" "$image" "$@" || return "$?"
 
   return 0
 }

@@ -324,7 +324,7 @@ function write-baseline() {
 function remove-old-state() {
 
   # '-delete' visits a directory after its files, so '-empty' sees them gone
-  if ! find "$1" -mindepth 1 \( -type f -mtime +7 -delete \) -o \( -type d -empty -mtime +7 -delete \); then
+  if ! find "$1" -ignore_readdir_race -mindepth 1 \( -type f -mtime +7 -delete \) -o \( -type d -empty -mtime +7 -delete \); then
     echo "Quality gate: cannot remove old state files from $1. Retention is incomplete. Inspect that directory and 'make quality-gate' output. $RECOVERY_SCOPE" >&2
   fi
 
