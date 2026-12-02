@@ -137,8 +137,10 @@ require:
   action caches by default. The check treats a workflow as publish or deploy
   when it has no `pull_request`, `merge_group` or `workflow_call` trigger. It
   cannot spot publish or deploy jobs inside other workflows, so set
-  `cache: false` on those jobs yourself. The stage workflows keep their cache,
-  so pull requests still start quickly.
+  `cache: false` on those jobs yourself. It does not follow calls to local
+  composite actions or reusable workflows, so check their mise steps manually
+  when publish or deploy uses them. The stage workflows keep their cache, so
+  pull requests still start quickly.
 - `timeout-minutes` set to a positive number or a `${{ }}` expression on every
   job that runs steps, so a hung step cannot hold a runner for GitHub's 6 hour
   default. A job that calls a reusable workflow has no steps and is exempt.
@@ -146,8 +148,10 @@ require:
 - Quoted paths where a `run` script writes to a GitHub Actions file, as in
   `>> "$GITHUB_OUTPUT"` or `tee -a "$GITHUB_OUTPUT"`. The check covers
   `GITHUB_OUTPUT`, `GITHUB_ENV`, `GITHUB_PATH`, `GITHUB_STEP_SUMMARY` and
-  `GITHUB_STATE`. Nothing runs ShellCheck on `run` scripts, so keep them short
-  and move logic into a script under `scripts/`.
+  `GITHUB_STATE`. It skips full-line comments outside single- and
+  double-quoted strings. It is not a shell parser, so more complex quoting can
+  still cause missed writes or false reports. Nothing runs ShellCheck on `run`
+  scripts, so keep them short and move logic into a script under `scripts/`.
 - The five container-based quality actions default to
   `FORCE_USE_DOCKER=true`. A consistent `false` setting warns without failing.
   Missing or mixed settings fail. Their jobs cannot use `jdx/mise-action`. A
@@ -222,6 +226,9 @@ staged versions. Its rules are:
   `general security enquiries`, ignoring case. These are the policy markers used
   by security readiness on the engineering dashboard.
 - **Contribution guide:** A tracked `CONTRIBUTING.md` must not be empty.
+- **Document selection:** For the contribution guide and code of conduct, the
+  check selects the first tracked file in `.github`, the root, then `docs`.
+  For the security policy, it selects the root, `.github`, then `docs`.
 - **Adoption TODOs:** `TODO:` markers in the tracked root `Makefile` and
   `README.md`, and the selected `CODE_OF_CONDUCT.md`, `CONTRIBUTING.md` and
   `SECURITY.md`, warn without failing. Resolve TODOs before adopting the

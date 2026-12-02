@@ -110,6 +110,9 @@ function main() {
     test-security-readiness-names-an-unquoted-github-file-with-a-default \
     test-security-readiness-ignores-variables-that-only-start-with-a-github-file-name \
     test-security-readiness-accepts-quoted-github-output \
+    test-security-readiness-ignores-github-file-writes-in-shell-comments \
+    test-security-readiness-checks-writes-after-multiline-quoted-lines \
+    test-security-readiness-ignores-comments-between-shell-commands \
     test-security-readiness-rejects-expression-in-action-run \
     test-security-readiness-rejects-unpinned-action-step \
     test-security-readiness-rejects-unparseable-file \
@@ -145,6 +148,8 @@ function main() {
     test-security-readiness-repository-rejects-empty-documents \
     test-security-readiness-repository-resolves-supported-document-locations \
     test-security-readiness-repository-rejects-invalid-preferred-document \
+    test-security-readiness-repository-prefers-github-contributing \
+    test-security-readiness-repository-prefers-root-to-docs-contributing \
     test-security-readiness-repository-ignores-untracked-documents \
     test-security-readiness-repository-ignores-untracked-codeowners \
     test-security-readiness-repository-requires-security-markers \
@@ -620,6 +625,56 @@ function test-security-readiness-accepts-quoted-github-output() {
 
   security-readiness-check-fixture "$SAFE_JOB"$'    timeout-minutes: 1\n    steps:\n      - run: |\n          printf \'a=%s\\n\' "$A" >> "$GITHUB_OUTPUT"\n          echo "### Done" >> "${GITHUB_STEP_SUMMARY}"\n'
   assert-equal 0 "$TEST_STATUS" "$EXIT_STATUS_LABEL: $TEST_STDERR"
+
+  return 0
+}
+
+function test-security-readiness-ignores-github-file-writes-in-shell-comments() {
+
+  # Arrange
+  security-readiness-write-fixture actions/example/action.yaml $'name: example\nruns:\n  using: composite\n  steps:\n    - shell: bash\n      run: |\n        # tee -a $GITHUB_ENV\n        echo "a=b" >> "$GITHUB_OUTPUT"\n'
+  # Act
+  security-readiness-check-fixture "$SAFE_JOB"$'    timeout-minutes: 1\n    steps:\n      - run: |\n          # echo "a=b" >> $GITHUB_OUTPUT\n          \t# tee -a $GITHUB_STEP_SUMMARY\n          echo "a=b" >> "$GITHUB_OUTPUT"\n'
+  # Assert
+  assert-equal 0 "$TEST_STATUS" "$EXIT_STATUS_LABEL: $TEST_STDERR"
+  assert-equal '' "$TEST_STDERR" "$DIAGNOSTIC_LABEL"
+  # Act
+  security-readiness-check-fixture "$SAFE_JOB"$'    timeout-minutes: 1\n    steps:\n      - run: |\n          # echo "example" >> $GITHUB_ENV\n          echo "a=b" >> $GITHUB_OUTPUT\n'
+  # Assert
+  assert-equal 1 "$TEST_STATUS" "$EXIT_STATUS_LABEL"
+  # shellcheck disable=SC2016
+  assert-contains "$TEST_STDERR" 'run scripts must quote $GITHUB_OUTPUT where they write to it' "$DIAGNOSTIC_LABEL"
+  # shellcheck disable=SC2016
+  assert-not-contains "$TEST_STDERR" 'run scripts must quote $GITHUB_ENV' 'comment is not reported'
+
+  return 0
+}
+
+function test-security-readiness-checks-writes-after-multiline-quoted-lines() {
+
+  # Arrange
+  local workflow
+  workflow="$SAFE_JOB"$'    timeout-minutes: 1\n    steps:\n      - run: |\n          printf "%s\\n" "Summary\n          # Results" >> $GITHUB_STEP_SUMMARY\n'
+  # Act
+  security-readiness-check-fixture "$workflow"
+  # Assert
+  assert-equal 1 "$TEST_STATUS" "$EXIT_STATUS_LABEL"
+  # shellcheck disable=SC2016
+  assert-contains "$TEST_STDERR" 'run scripts must quote $GITHUB_STEP_SUMMARY where they write to it' "$DIAGNOSTIC_LABEL"
+
+  return 0
+}
+
+function test-security-readiness-ignores-comments-between-shell-commands() {
+
+  # Arrange
+  local workflow
+  workflow="$SAFE_JOB"$'    timeout-minutes: 1\n    steps:\n      - run: |\n          echo "Some example >>\n          # Details\n          $GITHUB_OUTPUT"\n'
+  # Act
+  security-readiness-check-fixture "$workflow"
+  # Assert
+  assert-equal 0 "$TEST_STATUS" "$EXIT_STATUS_LABEL: $TEST_STDERR"
+  assert-equal '' "$TEST_STDERR" "$DIAGNOSTIC_LABEL"
 
   return 0
 }
@@ -1386,6 +1441,47 @@ function test-security-readiness-repository-rejects-invalid-preferred-document()
   return 0
 }
 
+function test-security-readiness-repository-prefers-github-contributing() {
+
+  # Arrange
+  security-readiness-repository-create-repo
+  printf '# Root contribution guide\n' > "$TEST_TMP/repo/CONTRIBUTING.md"
+  printf ' \n' > "$TEST_TMP/repo/.github/CONTRIBUTING.md"
+  git -C "$TEST_TMP/repo" add CONTRIBUTING.md .github/CONTRIBUTING.md
+  # Act
+  security-readiness-repository-run-check
+  # Assert
+  assert-equal 1 "$TEST_STATUS" "$EXIT_STATUS_LABEL"
+  assert-contains "$TEST_STDERR" 'ERROR: .github/CONTRIBUTING.md:' 'GitHub guide takes precedence'
+  # Arrange
+  printf '# GitHub contribution guide\n' > "$TEST_TMP/repo/.github/CONTRIBUTING.md"
+  printf ' \n' > "$TEST_TMP/repo/CONTRIBUTING.md"
+  # Act
+  security-readiness-repository-run-check
+  # Assert
+  assert-equal 0 "$TEST_STATUS" "$EXIT_STATUS_LABEL: $TEST_STDERR"
+
+  return 0
+}
+
+function test-security-readiness-repository-prefers-root-to-docs-contributing() {
+
+  # Arrange
+  security-readiness-repository-create-repo
+  git -C "$TEST_TMP/repo" rm -q .github/CONTRIBUTING.md
+  mkdir -p "$TEST_TMP/repo/docs"
+  printf ' \n' > "$TEST_TMP/repo/CONTRIBUTING.md"
+  printf '# Docs contribution guide\n' > "$TEST_TMP/repo/docs/CONTRIBUTING.md"
+  git -C "$TEST_TMP/repo" add CONTRIBUTING.md docs/CONTRIBUTING.md
+  # Act
+  security-readiness-repository-run-check
+  # Assert
+  assert-equal 1 "$TEST_STATUS" "$EXIT_STATUS_LABEL"
+  assert-contains "$TEST_STDERR" 'ERROR: CONTRIBUTING.md:' 'root guide takes precedence over docs'
+
+  return 0
+}
+
 function test-security-readiness-repository-ignores-untracked-documents() {
 
   # Arrange
@@ -1516,7 +1612,15 @@ function test-security-readiness-repository-todos-respect-document-selection() {
   security-readiness-repository-run-check
   # Assert
   assert-equal 0 "$TEST_STATUS" "$EXIT_STATUS_LABEL: $TEST_STDERR"
-  assert-equal '' "$TEST_STDERR" 'root conduct policy takes precedence'
+  assert-contains "$TEST_STDERR" 'WARNING: .github/CODE_OF_CONDUCT.md: ' 'GitHub conduct policy takes precedence'
+  # Arrange
+  printf '# Adopted conduct policy\n' > "$TEST_TMP/repo/.github/CODE_OF_CONDUCT.md"
+  printf 'TODO: finish adoption\n' > "$TEST_TMP/repo/CODE_OF_CONDUCT.md"
+  # Act
+  security-readiness-repository-run-check
+  # Assert
+  assert-equal 0 "$TEST_STATUS" "$EXIT_STATUS_LABEL: $TEST_STDERR"
+  assert-equal '' "$TEST_STDERR" 'root conduct policy is not selected'
 
   return 0
 }

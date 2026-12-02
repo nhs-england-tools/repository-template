@@ -216,6 +216,8 @@ def rule_run_scripts_have_no_expressions:
 def rule_run_scripts_quote_github_files:
   "\\$\\{?(GITHUB_(?:OUTPUT|ENV|PATH|STEP_SUMMARY|STATE)\\b)" as $file
   | steps | .run | strings
+  | gsub("(?<quoted>\"(?:\\\\.|[^\"\\\\])*\"|'[^']*')|(?<comment>(?m)^[ \\t]*#[^\\n]*)";
+      if .comment != null then "" else .quoted end)
   | [scan(">>?\\s*" + $file)[0],
       (scan("\\btee\\b([^|;&<>\\n]*)")[0] | scan("(?:^|\\s)" + $file)[0])]
   | unique[]

@@ -249,11 +249,11 @@ function security-readiness-check-repository() {
     case "$kind" in
       codeowners) file="$(security-readiness-find-file .github/CODEOWNERS)" ;;
       security) file="$(security-readiness-find-file SECURITY.md .github/SECURITY.md docs/SECURITY.md)" ;;
-      contributing) file="$(security-readiness-find-file CONTRIBUTING.md .github/CONTRIBUTING.md docs/CONTRIBUTING.md)" ;;
+      contributing) file="$(security-readiness-find-file .github/CONTRIBUTING.md CONTRIBUTING.md docs/CONTRIBUTING.md)" ;;
       licence) file="$(security-readiness-find-file LICENCE.md LICENCE LICENSE LICENSE.md LICENSE.txt LICENCE.txt COPYING)" ;;
       makefile) file=Makefile ;;
       readme) file=README.md ;;
-      conduct) file="$(security-readiness-find-file CODE_OF_CONDUCT.md .github/CODE_OF_CONDUCT.md docs/CODE_OF_CONDUCT.md)" ;;
+      conduct) file="$(security-readiness-find-file .github/CODE_OF_CONDUCT.md CODE_OF_CONDUCT.md docs/CODE_OF_CONDUCT.md)" ;;
       *) return 1 ;;
     esac
     case "$kind" in
