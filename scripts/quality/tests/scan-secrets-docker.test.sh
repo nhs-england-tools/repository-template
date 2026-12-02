@@ -22,7 +22,7 @@ source "$(dirname "${BASH_SOURCE[0]}")/quality-test.lib.sh"
 function main() {
 
   cd "$(git rev-parse --show-toplevel)"
-  QUALITY_FIXTURE_PATHS=(scripts/quality/scan-secrets.sh scripts/quality/git-base.lib.sh scripts/cicd/github-actions.lib.sh scripts/docker/docker.lib.sh scripts/docker/docker.mk scripts/config/gitleaks.toml)
+  QUALITY_FIXTURE_PATHS=(scripts/quality/scan-secrets.sh scripts/quality/git-base.lib.sh scripts/cicd/github-actions.lib.sh scripts/docker/docker.lib.sh scripts/docker/docker.lib.mk scripts/config/gitleaks.toml)
   QUALITY_FIXTURE_FORMAT='%s\n'
   unset -v check BRANCH_NAME GITHUB_BASE_REF QUALITY_PR_BASE GITHUB_ACTIONS
   export FORCE_USE_DOCKER=true MISE_TOML="$TEST_REPO_ROOT/mise.toml"

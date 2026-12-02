@@ -27,7 +27,7 @@ function main() {
 
   cd "$(git rev-parse --show-toplevel)"
 
-  QUALITY_FIXTURE_PATHS=(scripts/quality/scan-secrets.sh scripts/quality/git-base.lib.sh scripts/cicd/github-actions.lib.sh scripts/docker/docker.lib.sh scripts/docker/docker.mk scripts/config/gitleaks.toml scripts/config/.gitleaksignore)
+  QUALITY_FIXTURE_PATHS=(scripts/quality/scan-secrets.sh scripts/quality/git-base.lib.sh scripts/cicd/github-actions.lib.sh scripts/docker/docker.lib.sh scripts/docker/docker.lib.mk scripts/config/gitleaks.toml scripts/config/.gitleaksignore)
   QUALITY_FIXTURE_FORMAT='%s\n'
 
   # The caller's options must not reach the script under test
