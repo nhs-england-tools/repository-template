@@ -18,8 +18,11 @@ INIT_MK_DIR := $(patsubst %/,%,$(dir $(lastword $(MAKEFILE_LIST))))
 # Absolute paths for recipes, so they hold after a recipe changes directory
 REPOSITORY_SCRIPTS_DIR := $(abspath $(INIT_MK_DIR))
 REPOSITORY_ROOT_DIR := $(abspath $(INIT_MK_DIR)/..)
-# The Makefile that 'make' started with, as named to Make from $(CURDIR)
-MAKE_ENTRY_POINT := $(firstword $(MAKEFILE_LIST))
+# The Makefile that 'make' started with, as named to Make from $(CURDIR).
+# Files preloaded through the MAKEFILES variable come first in MAKEFILE_LIST,
+# so skip them and this file. If MAKEFILES also names the entry Makefile,
+# nothing is left, so use the Makefile that included this file.
+MAKE_ENTRY_POINT := $(or $(firstword $(filter-out $(MAKEFILES) $(lastword $(MAKEFILE_LIST)),$(MAKEFILE_LIST))),$(lastword $(filter-out $(lastword $(MAKEFILE_LIST)),$(MAKEFILE_LIST))))
 unexport INIT_MK_DIR REPOSITORY_SCRIPTS_DIR REPOSITORY_ROOT_DIR MAKE_ENTRY_POINT
 
 # Include a file by its path under scripts/, at most once per Make run

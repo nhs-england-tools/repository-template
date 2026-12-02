@@ -65,6 +65,7 @@ function main() {
     test-make-rejects-a-missing-docker-directory \
     test-make-rejects-a-missing-root-image-directory \
     test-make-defaults-to-the-root-without-an-image-name \
+    test-make-recurses-into-the-entry-makefile-despite-preloaded-makefiles \
     test-make-reports-missing-mise-as-a-diagnostic \
     test-make-reports-untrusted-mise-config-as-a-diagnostic \
     test-make-reports-a-missing-tool-name-as-a-diagnostic \
@@ -643,6 +644,22 @@ function test-make-defaults-to-the-root-without-an-image-name() {
   touch "$TEST_TMP/tree/Dockerfile.effective"
   # Act
   run-make _docker docker_fn=clean
+  # Assert
+  assert-equal 0 "$TEST_STATUS" "$EXIT_STATUS_LABEL: $TEST_STDERR"
+  assert-file-not-exists "$TEST_TMP/tree/Dockerfile.effective"
+
+  return 0
+}
+
+function test-make-recurses-into-the-entry-makefile-despite-preloaded-makefiles() {
+
+  # Arrange
+  prepare-service-docker
+  test-stub docker
+  printf 'PRELOADED := true\n' > "$TEST_TMP/preload.mk"
+  touch "$TEST_TMP/tree/Dockerfile.effective"
+  # Act
+  MAKEFILES="$TEST_TMP/preload.mk" run-make clean
   # Assert
   assert-equal 0 "$TEST_STATUS" "$EXIT_STATUS_LABEL: $TEST_STDERR"
   assert-file-not-exists "$TEST_TMP/tree/Dockerfile.effective"

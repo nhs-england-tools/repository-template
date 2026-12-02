@@ -262,9 +262,10 @@ Write a recursive call in shared code, a module or a service Makefile as:
 that `make` started with, exactly as Make was given it, so a relative name is
 relative to `$(CURDIR)`. Together they reach the same Makefile even after the
 recipe has changed directory, and keep a service Makefile selected with `-f` in
-charge. A plain `$(MAKE) <target>` reads whichever `Makefile` sits in the
-recipe's current directory. The root `Makefile`'s own recipes use a plain
-`$(MAKE)`. That is safe there, because the root Makefile runs from the
+charge. Files preloaded through the `MAKEFILES` environment variable are never
+chosen as the entry point. A plain `$(MAKE) <target>` reads whichever `Makefile`
+sits in the recipe's current directory. The root `Makefile`'s own recipes use a
+plain `$(MAKE)`. That is safe there, because the root Makefile runs from the
 repository root and its recipes do not change directory first.
 
 `REPOSITORY_ROOT_DIR` and `REPOSITORY_SCRIPTS_DIR` are the absolute paths of the
