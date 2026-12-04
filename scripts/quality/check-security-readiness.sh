@@ -48,7 +48,11 @@ set -euo pipefail
 #      date. Its single '# Review-by: YYYY-MM-DD' must be no more than one
 #      calendar year ahead. Warn from one month before due and fail the day
 #      after due. Month-end shifts clamp to the last valid day.
-#   6) Repository files are always checked, even in unchanged scoped runs.
+#   6) The 'namespace' key in the allowlist is 'nhs' or 'other'. A missing key
+#      means 'nhs'. Only 'other' turns the CODEOWNERS team owner and the NHS
+#      reporting routes in SECURITY.md into warnings. Set it only for a user
+#      or an organisation outside the NHS enterprise.
+#   7) Repository files are always checked, even in unchanged scoped runs.
 #      Approved licences are hardcoded governance policy. Keep this checker
 #      aligned with security readiness on the engineering dashboard.
 
@@ -70,7 +74,7 @@ function main() {
   local dir=${dir:-.github/workflows}
   local actions_dir=${actions_dir:-.github/actions}
   local allowlist=${allowlist:-scripts/config/security-readiness.yaml}
-  local approved file tool failed=0
+  local approved file namespace tool failed=0
   local -a workflows=() actions=()
 
   SECURITY_READINESS_DOCKER_OPT_OUT=0
@@ -100,7 +104,8 @@ function main() {
     failed=1
   }
 
-  security-readiness-check-repository || failed=1
+  namespace="$(security-readiness-namespace "$allowlist")" || failed=1
+  security-readiness-check-repository "${namespace:-nhs}" || failed=1
   for file in "${workflows[@]}"; do
     security-readiness-check "$file" workflow "${file#"$dir"/}" "$approved" || failed=1
   done
@@ -236,10 +241,36 @@ function security-readiness-error() {
   return 0
 }
 
+# Print the repository namespace, 'nhs' or 'other', from the allowlist file.
+# A missing file or key is 'nhs', so the NHS-only rules stay errors by default.
+# Arguments:
+#   $1=[allowlist file]
+function security-readiness-namespace() {
+
+  local allowlist="$1" namespace
+  if [[ ! -e "$allowlist" ]]; then
+    echo nhs
+    return 0
+  fi
+  namespace="$(yq '.namespace // "nhs"' "$allowlist" 2> /dev/null)" || namespace=""
+  case "$namespace" in
+    nhs | other) echo "$namespace" ;;
+    *)
+      echo nhs
+      print-diagnostic error "namespace in $allowlist must be 'nhs' or 'other'"
+      return 1
+      ;;
+  esac
+
+  return 0
+}
+
 # Check baseline files and warn about unfinished template adoption.
+# Arguments:
+#   $1=[repository namespace, 'nhs' or 'other']
 function security-readiness-check-repository() {
 
-  local kind file today failed=0
+  local namespace="$1" kind file today failed=0
   if ! today="$(date -u +%F)"; then
     security-readiness-error .github/CODEOWNERS "cannot determine today's UTC date"
     return 1
@@ -268,7 +299,7 @@ function security-readiness-check-repository() {
       failed=1
       continue
     fi
-    security-readiness-check-file "$kind" "$file" "$today" || failed=1
+    security-readiness-check-file "$kind" "$file" "$today" "$namespace" || failed=1
   done
 
   return "$failed"
@@ -296,12 +327,13 @@ function security-readiness-find-file() {
 #   $1=[kind of baseline file]
 #   $2=[tracked file path]
 #   $3=[today's UTC date]
+#   $4=[repository namespace, 'nhs' or 'other']
 function security-readiness-check-file() {
 
-  local kind="$1" file="$2" today="$3" diagnostics level message failed=0
+  local kind="$1" file="$2" today="$3" namespace="$4" diagnostics level message failed=0
 
-  if ! diagnostics="$(jq -nr -L scripts/quality --arg kind "$kind" --rawfile content "$file" --arg today "$today" \
-    'include "check-security-readiness"; repository_diagnostics($kind; $content; $today)')"; then
+  if ! diagnostics="$(jq -nr -L scripts/quality --arg kind "$kind" --rawfile content "$file" --arg today "$today" --arg namespace "$namespace" \
+    'include "check-security-readiness"; repository_diagnostics($kind; $content; $today; $namespace)')"; then
     print-diagnostic error "$file: security readiness cannot be evaluated"
     return 1
   fi

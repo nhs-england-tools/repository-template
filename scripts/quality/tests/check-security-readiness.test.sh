@@ -1526,6 +1526,97 @@ function test-security-readiness-repository-requires-security-markers() {
   return 0
 }
 
+# Write the namespace key to the allowlist of the scratch repository.
+# Arguments:
+#   $1=[namespace value]
+function security-readiness-repository-set-namespace() {
+
+  printf 'namespace: %s\n' "$1" > "$TEST_TMP/repo/scripts/config/security-readiness.yaml"
+
+  return 0
+}
+
+function test-security-readiness-repository-namespace-other-warns-for-nhs-only-rules() {
+
+  # Arrange
+  security-readiness-repository-create-repo
+  security-readiness-repository-set-namespace other
+  printf '# Review-by: 2027-01-01\n* @individual\n' > "$TEST_TMP/repo/.github/CODEOWNERS"
+  printf '# Security\n## Reporting a vulnerability\nEmail the maintainer.\n## General security enquiries\n' > "$TEST_TMP/repo/.github/SECURITY.md"
+  # Act
+  security-readiness-repository-run-check
+  # Assert
+  assert-equal 0 "$TEST_STATUS" "$EXIT_STATUS_LABEL: $TEST_STDERR"
+  assert-contains "$TEST_STDERR" 'names no team owner' 'team owner is a warning'
+  assert-contains "$TEST_STDERR" 'missing: cybersecurity@nhs.net' 'NHS contact is a warning'
+  assert-contains "$TEST_STDERR" 'missing: ncsc' 'NCSC route is a warning'
+
+  return 0
+}
+
+function test-security-readiness-repository-namespace-other-keeps-other-rules() {
+
+  # Arrange
+  security-readiness-repository-create-repo
+  security-readiness-repository-set-namespace other
+  printf '* not-an-owner\n' > "$TEST_TMP/repo/.github/CODEOWNERS"
+  printf '# Security\n' > "$TEST_TMP/repo/.github/SECURITY.md"
+  # Act
+  security-readiness-repository-run-check
+  # Assert
+  assert-equal 1 "$TEST_STATUS" "$EXIT_STATUS_LABEL"
+  assert-contains "$TEST_STDERR" "$CODEOWNERS_ERROR" 'an invalid owner still fails'
+  assert-contains "$TEST_STDERR" 'missing: reporting a vulnerability' 'a generic marker still fails'
+
+  return 0
+}
+
+function test-security-readiness-repository-namespace-other-requires-a-catchall() {
+
+  # Arrange
+  security-readiness-repository-create-repo
+  security-readiness-repository-set-namespace other
+  printf '/docs/ @individual\n' > "$TEST_TMP/repo/.github/CODEOWNERS"
+  # Act
+  security-readiness-repository-run-check
+  # Assert
+  assert-equal 1 "$TEST_STATUS" "$EXIT_STATUS_LABEL"
+  assert-contains "$TEST_STDERR" 'catch-all must name a team owner' 'a missing catch-all still fails'
+
+  return 0
+}
+
+function test-security-readiness-repository-namespace-defaults-to-nhs() {
+
+  # Arrange
+  local content
+  # Act and Assert
+  for content in '' 'approved_write_permissions: []' 'namespace: nhs'; do
+    security-readiness-repository-create-repo
+    printf '%s\n' "$content" > "$TEST_TMP/repo/scripts/config/security-readiness.yaml"
+    printf '* @individual\n' > "$TEST_TMP/repo/.github/CODEOWNERS"
+    security-readiness-repository-run-check
+    assert-equal 1 "$TEST_STATUS" "namespace defaults to nhs: $content"
+    assert-contains "$TEST_STDERR" 'catch-all must name a team owner' 'team owner is an error'
+  done
+
+  return 0
+}
+
+function test-security-readiness-repository-rejects-an-unknown-namespace() {
+
+  # Arrange
+  security-readiness-repository-create-repo
+  security-readiness-repository-set-namespace Other
+  # Act
+  security-readiness-repository-run-check
+  # Assert
+  assert-equal 1 "$TEST_STATUS" "$EXIT_STATUS_LABEL"
+  assert-contains "$TEST_STDERR" "must be 'nhs' or 'other'" 'namespace diagnostic'
+
+  return 0
+}
+
 function test-security-readiness-repository-warns-for-adoption-placeholders() {
 
   # Arrange

@@ -1,7 +1,9 @@
 # Offline security readiness governance rules, run by check-security-readiness.sh.
 # Include this module and call yaml_diagnostics($kind; $path; $approved) on a
-# parsed YAML mapping, or repository_diagnostics($kind; $content; $today) for
-# raw repository file text. Workflow write approvals use security-readiness.yaml.
+# parsed YAML mapping, or repository_diagnostics($kind; $content; $today;
+# $namespace) for raw repository file text. Workflow write approvals and the
+# repository namespace use security-readiness.yaml. The namespace is 'nhs' or
+# 'other'. Only 'other' relaxes the NHS-only rules to warnings.
 
 # Helpers used by the rules below.
 
@@ -329,8 +331,10 @@ def ownership_rules:
       | {line: $line, raw_pattern: ($raw | [match("(?:\\\\.|[^\\s])+"; "g") | .string][0]), pattern: $tokens[0], owners: $tokens[1:]});
 
 # GitHub ignores negation, character ranges and escaped initial '#' patterns.
-def rule_ownership:
+def rule_ownership($namespace):
   ownership_rules as $rules
+  | ([$rules[] | select(.pattern | IN("*", "**", "/**"))] | last) as $catch_all
+  | ([$rules[] | select(.pattern == "*")] | length > 0 and $catch_all != null) as $has_catch_all
   | [
       $rules[]
       | if (.pattern | startswith("!") or test("[\\[\\]]")) or (.raw_pattern | test("\\\\#")) then
@@ -339,16 +343,19 @@ def rule_ownership:
         (if all(.owners[]; is_owner) then empty
           else diagnostic("ERROR"; "invalid owner or template placeholder on line \(.line)") end)
     ]
-    + ([$rules[] | select(.pattern | IN("*", "**", "/**"))] | last
-      | if any($rules[]; .pattern == "*") and . != null and any(.owners[]; is_team and is_owner) then []
-          else [diagnostic("ERROR"; "the effective '*' catch-all must name a team owner")] end);
+    + (if $has_catch_all and any($catch_all.owners[]; is_team and is_owner) then []
+      elif $namespace == "other" and $has_catch_all and any($catch_all.owners[]; is_owner) then
+        [diagnostic("WARNING"; "the effective '*' catch-all names no team owner, which is required only in an NHS organisation")]
+      else [diagnostic("ERROR"; "the effective '*' catch-all must name a team owner")] end);
 
-def rule_security_policy:
+def rule_security_policy($namespace):
   ascii_downcase as $lower
+  | (if $namespace == "other" then "WARNING" else "ERROR" end) as $nhs_level
   | [
       ["reporting a vulnerability", "cybersecurity@nhs.net", "ncsc", "general security enquiries"][] as $marker
       | if $lower | contains($marker) then empty
-        else diagnostic("ERROR"; "required security policy content is missing: \($marker)") end
+        else diagnostic(if $marker | IN("cybersecurity@nhs.net", "ncsc") then $nhs_level else "ERROR" end;
+          "required security policy content is missing: \($marker)") end
     ];
 
 def rule_adoption_todos:
@@ -377,10 +384,10 @@ def rule_licence:
     else [diagnostic("ERROR"; "file does not match approved licence text: MIT, Apache-2.0, BSD-2-Clause or BSD-3-Clause")]
   end;
 
-def repository_diagnostics($kind; $content; $today):
+def repository_diagnostics($kind; $content; $today; $namespace):
   ($content
-    | (if $kind == "codeowners" then rule_ownership
-      elif $kind == "security" then rule_security_policy
+    | (if $kind == "codeowners" then rule_ownership($namespace)
+      elif $kind == "security" then rule_security_policy($namespace)
       elif $kind == "contributing" then
         if test("\\S") then [] else [diagnostic("ERROR"; "CONTRIBUTING.md must not be empty")] end
       elif $kind == "licence" then rule_licence
