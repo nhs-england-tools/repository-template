@@ -454,6 +454,11 @@ name, so ShellCheck sees the same source context as a full run. A change to a
 `.shellcheckrc` file or to `mise.toml`, which pins ShellCheck, lints every
 script.
 
+The wrapper passes `-P SCRIPTDIR` so sourced libraries can be resolved relative
+to the checked script. It leaves ShellCheck's normal configuration discovery
+enabled, including repository-level and directory-specific `.shellcheckrc` or
+`shellcheckrc` files. The VS Code ShellCheck settings use the same source path.
+
 The target also fails any full-line comment longer than 80 characters in those
 `*.sh` files and the tracked `*.mk` files, or only the changed ones in a scoped
 mode. It counts bytes, so a non-ASCII character counts as more than one. The
