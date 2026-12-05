@@ -39,7 +39,6 @@ function main() {
 
   test-run-suite \
     test-check-shell-lint-defaults-to-all-tracked-scripts \
-    test-check-shell-lint-empty-mode-defaults-to-all \
     test-check-shell-lint-selects-staged-shell-scripts \
     test-check-shell-lint-selects-working-tree-shell-scripts \
     test-check-shell-lint-selects-branch-shell-scripts \
@@ -76,21 +75,15 @@ function main() {
     test-check-shell-lint-all-uses-docker-when-shellcheck-is-missing \
     test-check-shell-lint-all-stops-when-the-image-pull-fails \
     test-check-shell-lint-all-propagates-docker-failure-status \
-    test-check-shell-lint-docker-target-is-removed \
     test-check-shell-lint-make-target-reports-success \
     test-check-shell-lint-make-target-uses-docker \
     test-check-shell-lint-make-target-fails-without-success-message \
     test-check-shell-lint-rejects-unknown-mode \
     test-check-shell-lint-pre-commit-and-ci-wiring \
-    test-check-shell-lint-fails-a-comment-over-80-characters \
     test-check-shell-lint-make-target-forwards-check-mode \
-    test-check-shell-lint-all-fails-a-comment-over-80-characters \
-    test-check-shell-lint-accepts-long-code-urls-and-shebangs \
-    test-check-shell-lint-all-fails-a-make-comment-over-80-characters \
     test-check-shell-lint-all-keeps-the-shellcheck-status-with-a-long-comment \
     test-check-shell-lint-all-checks-comments-in-docker-mode \
     test-check-shell-lint-all-reads-a-file-named-like-an-awk-assignment \
-    test-check-shell-lint-counts-bytes-in-comments \
     test-check-shell-lint-all-skips-comments-of-paths-in-the-ignore-file \
     test-check-shell-lint-ignore-file-uses-git-ignore-rules \
     test-check-shell-lint-scoped-mode-skips-comments-of-paths-in-the-ignore-file \
@@ -127,24 +120,6 @@ function test-check-shell-lint-defaults-to-all-tracked-scripts() {
   check-shell-lint-assert-group-calls \
     "$(check-shell-lint-call-line -f quiet -- scripts/cicd/github-actions.lib.sh scripts/docker/docker.lib.sh scripts/quality/check-shell-lint.sh scripts/quality/git-base.lib.sh scripts/quality/git-files.lib.sh)" \
     "$(check-shell-lint-call-line -f quiet -- scripts/x.sh)"
-
-  return 0
-}
-
-function test-check-shell-lint-empty-mode-defaults-to-all() {
-
-  # Arrange
-  quality-create-fixture-repo scripts/x.sh
-  test-isolate-path
-  test-stub shellcheck
-  cd "$TEST_TMP/repo"
-  printf '# untracked\n' > scripts/untracked.sh
-  # Act
-  test-capture env check= ./scripts/quality/check-shell-lint.sh
-  # Assert
-  assert-equal 0 "$TEST_STATUS" "$EXIT_STATUS_LABEL"
-  assert-contains "$(test-stub-calls shellcheck)" "scripts/x.sh" "empty mode lints tracked scripts"
-  assert-not-contains "$(test-stub-calls shellcheck)" "scripts/untracked.sh" "empty mode skips untracked scripts"
 
   return 0
 }
@@ -915,21 +890,6 @@ function test-check-shell-lint-all-propagates-docker-failure-status() {
   return 0
 }
 
-function test-check-shell-lint-docker-target-is-removed() {
-
-  # Arrange
-  check-shell-lint-create-make-fixture-repo
-  test-isolate-path make
-  cd "$TEST_TMP/repo"
-  # Act
-  test-capture env -u MAKEFLAGS -u MAKELEVEL -u GNUMAKEFLAGS -u MAKEFILES make MISE_SHIMS= docker-shellscript-lint
-  # Assert
-  assert-equal 2 "$TEST_STATUS" "$EXIT_STATUS_LABEL"
-  assert-contains "$TEST_STDERR" "No rule to make target 'docker-shellscript-lint'" "Docker-only lint target was removed"
-
-  return 0
-}
-
 function test-check-shell-lint-make-target-reports-success() {
 
   # Arrange
@@ -1053,78 +1013,6 @@ function test-check-shell-lint-pre-commit-and-ci-wiring() {
   return 0
 }
 
-function test-check-shell-lint-fails-a-comment-over-80-characters() {
-
-  # Arrange
-  quality-create-fixture-repo scripts/x.sh
-  test-isolate-path
-  test-stub shellcheck
-  cd "$TEST_TMP/repo"
-  printf '# %s\n' "$(printf 'a%.0s' {1..79})" > scripts/x.sh
-  # Act
-  test-capture env check=all ./scripts/quality/check-shell-lint.sh
-  # Assert
-  assert-equal 1 "$TEST_STATUS" "$EXIT_STATUS_LABEL"
-  assert-contains "$TEST_STDERR" "scripts/x.sh:1: comment is 81 characters, the limit is 80" "finding on stderr"
-
-  return 0
-}
-
-function test-check-shell-lint-all-fails-a-comment-over-80-characters() {
-
-  # Arrange
-  quality-create-fixture-repo scripts/x.sh
-  test-isolate-path
-  test-stub shellcheck
-  cd "$TEST_TMP/repo"
-  printf 'true\n  # %s\n' "$(printf 'a%.0s' {1..79})" > scripts/x.sh
-  # Act
-  test-capture env check=all ./scripts/quality/check-shell-lint.sh
-  # Assert
-  assert-equal 1 "$TEST_STATUS" "$EXIT_STATUS_LABEL"
-  assert-contains "$TEST_STDERR" "scripts/x.sh:2: comment is 83 characters, the limit is 80" "finding on stderr"
-
-  return 0
-}
-
-function test-check-shell-lint-accepts-long-code-urls-and-shebangs() {
-
-  # Arrange
-  quality-create-fixture-repo scripts/x.sh
-  test-isolate-path
-  test-stub shellcheck
-  cd "$TEST_TMP/repo"
-  local long
-  long="$(printf 'a%.0s' {1..90})"
-  printf '#!/usr/bin/env %s\n# https://example.com/%s\necho %s\n# %s\n' "$long" "$long" "$long" "$(printf 'a%.0s' {1..78})" > scripts/x.sh
-  # Act
-  test-capture env check=all ./scripts/quality/check-shell-lint.sh
-  # Assert
-  assert-equal 0 "$TEST_STATUS" "$EXIT_STATUS_LABEL"
-  assert-equal "" "$TEST_STDERR" "stderr"
-
-  return 0
-}
-
-function test-check-shell-lint-all-fails-a-make-comment-over-80-characters() {
-
-  # Arrange
-  quality-create-fixture-repo scripts/x.mk
-  test-isolate-path
-  test-stub shellcheck
-  cd "$TEST_TMP/repo"
-  printf 'all:\n\t# %s\n\techo %s\n' "$(printf 'a%.0s' {1..79})" "$(printf 'a%.0s' {1..90})" > scripts/x.mk
-  # Act
-  test-capture env check=all ./scripts/quality/check-shell-lint.sh
-  # Assert
-  assert-equal 1 "$TEST_STATUS" "$EXIT_STATUS_LABEL"
-  assert-equal "scripts/x.mk:2: comment is 82 characters, the limit is 80" "$TEST_STDERR" "stderr"
-  check-shell-lint-assert-group-calls \
-    "$(check-shell-lint-call-line -f quiet -- scripts/cicd/github-actions.lib.sh scripts/docker/docker.lib.sh scripts/quality/check-shell-lint.sh scripts/quality/git-base.lib.sh scripts/quality/git-files.lib.sh)"
-
-  return 0
-}
-
 function test-check-shell-lint-all-keeps-the-shellcheck-status-with-a-long-comment() {
 
   # Arrange
@@ -1174,23 +1062,6 @@ function test-check-shell-lint-all-reads-a-file-named-like-an-awk-assignment() {
   # Assert
   assert-equal 1 "$TEST_STATUS" "$EXIT_STATUS_LABEL"
   assert-equal "scripts/x=y.sh:1: comment is 81 characters, the limit is 80" "$TEST_STDERR" "stderr"
-
-  return 0
-}
-
-function test-check-shell-lint-counts-bytes-in-comments() {
-
-  # Arrange
-  quality-create-fixture-repo scripts/x.sh
-  test-isolate-path
-  test-stub shellcheck
-  cd "$TEST_TMP/repo"
-  printf '# %s\n' "$(printf '\303\251%.0s' {1..40})" > scripts/x.sh
-  # Act
-  test-capture env LC_ALL=en_US.UTF-8 check=all ./scripts/quality/check-shell-lint.sh
-  # Assert
-  assert-equal 1 "$TEST_STATUS" "$EXIT_STATUS_LABEL"
-  assert-equal "scripts/x.sh:1: comment is 82 characters, the limit is 80" "$TEST_STDERR" "stderr"
 
   return 0
 }

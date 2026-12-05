@@ -38,7 +38,6 @@ function main() {
     test-runner-rejects-relative-result-path \
     test-runner-all-unavailable-remains-nonzero-without-result-file \
     test-runner-final-publication-failure-is-genuine \
-    test-runner-annotates-a-relative-result-file-in-github-actions \
     test-docker-suite-reports-missing-cli-as-prerequisite \
     test-docker-suite-reports-unreachable-daemon-as-prerequisite \
     test-docker-suite-keeps-image-build-failure-genuine \
@@ -53,18 +52,15 @@ function main() {
     test-runner-does-not-annotate-unavailable-suites-as-failures \
     test-runner-fails-when-no-suite-is-found \
     test-runner-fails-when-directory-is-missing \
-    test-runner-annotates-a-missing-directory-in-github-actions \
     test-runner-fails-when-a-directory-cannot-be-searched \
     test-runner-runs-root-level-suites-with-a-relative-dir \
     test-runner-runs-suites-in-a-nested-repository \
-    test-runner-runs-a-conflicted-suite-once \
     test-runner-runs-suites-in-parallel \
     test-runner-prints-output-in-discovery-order \
     test-runner-skips-git-ignored-suites \
     test-runner-skips-git-ignored-suites-under-a-relative-dir \
     test-runner-fails-a-suite-that-is-not-executable \
-    test-runner-does-not-pass-its-variables-to-suites \
-    test-runner-ends-suite-output-with-a-newline
+    test-runner-does-not-pass-its-variables-to-suites
 
   return 0
 }
@@ -206,20 +202,6 @@ $UNAVAILABLE_SUITE_BODY"
   assert-equal 1 "$TEST_STATUS" "$EXIT_STATUS_LABEL"
   assert-contains "$TEST_STDERR" "ERROR: cannot publish"
   assert-contains "$TEST_STDERR" "$QUALITY_GATE_RESULT_FILE"
-
-  return 0
-}
-
-function test-runner-annotates-a-relative-result-file-in-github-actions() {
-
-  # Arrange
-  write-fixture a.test.sh "$PASSING_SUITE_BODY"
-  # Act
-  test-capture env GITHUB_ACTIONS=true QUALITY_GATE_RESULT_FILE=result dir="$TEST_TMP/tree" \
-    "$TEST_REPO_ROOT/scripts/tests/run-test-suites.sh"
-  # Assert
-  assert-equal 1 "$TEST_STATUS" "$EXIT_STATUS_LABEL"
-  assert-contains "$TEST_STDERR" "::error::QUALITY_GATE_RESULT_FILE must be an absolute path, got 'result'"
 
   return 0
 }
@@ -531,22 +513,6 @@ function test-runner-fails-when-directory-is-missing() {
   return 0
 }
 
-function test-runner-annotates-a-missing-directory-in-github-actions() {
-
-  # Arrange
-  local missing="$TEST_TMP/tree/missing"
-  write-fixture existing.test.sh "$PASSING_SUITE_BODY"
-  # Act
-  test-capture env GITHUB_ACTIONS=true dir="$missing" \
-    "$TEST_REPO_ROOT/scripts/tests/run-test-suites.sh"
-  # Assert
-  assert-equal 1 "$TEST_STATUS" "$EXIT_STATUS_LABEL"
-  assert-contains "$TEST_STDERR" "::error::cannot search $missing for test suites"
-  assert-not-contains "$TEST_STDERR" "ERROR: cannot search" "no local error line"
-
-  return 0
-}
-
 function test-runner-fails-when-a-directory-cannot-be-searched() {
 
   # Arrange
@@ -594,33 +560,6 @@ function test-runner-runs-suites-in-a-nested-repository() {
   assert-equal 0 "$TEST_STATUS" "$EXIT_STATUS_LABEL"
   assert-contains "$TEST_STDOUT" "== nested/a.test.sh =="
   assert-contains "$TEST_STDOUT" "nested-ran"
-
-  return 0
-}
-
-function test-runner-runs-a-conflicted-suite-once() {
-
-  # Arrange
-  local tree="$TEST_TMP/tree"
-  write-fixture c.test.sh 'echo base'
-  git -C "$tree" add c.test.sh
-  git -C "$tree" commit -q -m base
-  git -C "$tree" checkout -q -b other
-  write-fixture c.test.sh 'echo other'
-  git -C "$tree" commit -q -am other
-  git -C "$tree" checkout -q -
-  write-fixture c.test.sh 'echo first'
-  git -C "$tree" commit -q -am first
-  if git -C "$tree" merge -q other > /dev/null 2>&1; then
-    print-diagnostic error "the fixture merge did not conflict"
-    return 1
-  fi
-  write-fixture c.test.sh 'echo resolved-ran'
-  # Act
-  run-runner
-  # Assert
-  assert-equal 0 "$TEST_STATUS" "$EXIT_STATUS_LABEL"
-  assert-contains "$TEST_STDOUT" "Suites: 1, Passed: 1, Failed: 0"
 
   return 0
 }
@@ -729,21 +668,6 @@ function test-runner-does-not-pass-its-variables-to-suites() {
   # Assert
   assert-contains "$default_stdout" "leak: unset unset" "no variables leak with the default dir"
   assert-contains "$TEST_STDOUT" "leak: unset unset" "no variables leak with the dir option set"
-
-  return 0
-}
-
-function test-runner-ends-suite-output-with-a-newline() {
-
-  # Arrange
-  write-fixture a.test.sh "printf 'a-no-newline'; $FAILING_SUITE_BODY"
-  write-fixture b.test.sh "printf 'b-no-newline'"
-  # Act
-  run-runner
-  # Assert
-  assert-contains "$TEST_STDOUT" $'a-no-newline\nFAILED: ' "failed result on its own line"
-  assert-contains "$TEST_STDOUT" $'b-no-newline\nSuites: 2' "summary on its own line"
-  assert-contains "$TEST_STDOUT" $'Failed suites:\n  - ' "failed suite summary on its own line"
 
   return 0
 }

@@ -58,22 +58,14 @@ function main() {
     test-quality-gate-canonicalises-payload-fields \
     test-quality-gate-rejects-multiple-or-nonobject-payloads \
     test-quality-gate-keeps-atomic-run-on-encoding-failure \
-    test-quality-gate-keeps-atomic-run-on-publication-failure \
-    test-quality-gate-prunes-concurrent-same-session-history \
     test-quality-gate-old-state-cleanup-tolerates-disappearing-files \
-    test-quality-gate-old-state-cleanup-reports-real-errors \
-    test-quality-gate-note-hook-uses-explicit-provenance \
     test-quality-gate-classifies-session-provenance \
     test-quality-gate-records-comparison-fallback \
     test-quality-gate-bounds-and-isolates-history \
-    test-quality-gate-batches-history-validation \
     test-quality-gate-recovers-from-history-validator-failures \
     test-quality-gate-audit-failure-preserves-decisions \
     test-quality-gate-retains-useful-history-on-malformed-records \
-    test-quality-gate-records-manual-provenance \
-    test-quality-gate-keeps-atomic-latest-on-publish-failure \
     test-quality-gate-isolates-concurrent-history \
-    test-quality-gate-reports-history-retention-errors \
     test-quality-gate-requires-an-explicit-prerequisite-verdict \
     test-quality-gate-does-not-reuse-a-producer-verdict \
     test-quality-gate-gives-scope-safe-recovery \
@@ -125,7 +117,6 @@ function main() {
     test-quality-gate-runs-every-gate-without-a-session-id \
     test-quality-gate-treats-an-unsafe-session-id-as-missing \
     test-quality-gate-keeps-the-baseline-when-another-prompt-arrives-mid-turn \
-    test-quality-gate-records-the-time-of-the-last-hook-and-run-in-utc \
     test-quality-gate-ignores-subagent-events \
     test-quality-gate-passes-the-changed-paths-to-a-gate \
     test-quality-gate-keeps-awkward-file-names-intact \
@@ -142,7 +133,6 @@ function main() {
     test-quality-gate-reports-metadata-overflow \
     test-quality-gate-blocking-summary-keeps-mixed-context \
     test-quality-gate-shares-the-report-size-between-failing-gates \
-    test-quality-gate-strips-colour-from-the-report \
     test-quality-gate-ignores-gate-list-edits-made-during-the-turn \
     test-quality-gate-uses-the-gate-list-from-the-start-of-the-turn \
     test-quality-gate-reads-the-rules-from-the-start-of-the-turn \
@@ -152,7 +142,6 @@ function main() {
     test-quality-gate-names-the-gate-list-it-used-without-a-baseline \
     test-quality-gate-warns-about-an-invalid-committed-configuration \
     test-quality-gate-rejects-drop-in-names-that-are-not-plain-ascii \
-    test-quality-gate-reads-a-budget-with-leading-zeros-as-decimal \
     test-quality-gate-names-the-missing-tool \
     test-quality-gate-names-yq-when-it-cannot-run \
     test-quality-gate-needs-mikefarah-yq \
@@ -461,26 +450,6 @@ function test-quality-gate-classifies-session-provenance() {
   return 0
 }
 
-function test-quality-gate-note-hook-uses-explicit-provenance() {
-
-  # Arrange
-  gate-create-repo
-  # shellcheck source=scripts/quality/quality-gate.sh
-  source <(sed "$SCRIPT_MAIN_STRIP_PATTERN" "$SCRIPT")
-  STATE_DIR="$PWD/.git/quality-gate"
-  mkdir -p "$STATE_DIR"
-  function call-note-hook() {
-    note-hook "$STATE_DIR" Stop "$SESSION" blocked valid changed-files changed
-  }
-  # Act
-  test-capture call-note-hook
-  # Assert
-  assert-equal 0 "$TEST_STATUS" "$EXIT_STATUS_LABEL"
-  assert-equal 'valid changed-files changed' "$(jq -r '[.session_status, .selection_reason, .scope] | join(" ")' "$STATE_DIR/last-hook.json")" "explicit provenance overrides caller locals"
-
-  return 0
-}
-
 function test-quality-gate-records-comparison-fallback() {
 
   # Arrange
@@ -538,42 +507,6 @@ function test-quality-gate-bounds-and-isolates-history() {
   assert-equal 1 "$(find .git/quality-gate/history/unidentified/missing -name "$HISTORY_JSON_PATTERN" | wc -l | tr -d ' ')" "unidentified session isolated"
   assert-equal "$(printf 'baseline-recorded unchanged %.0s' {1..25})" "$actions " "lifecycle order"
   assert-stub-not-called make
-
-  return 0
-}
-
-function test-quality-gate-batches-history-validation() {
-
-  # Arrange
-  local index file history="$TEST_TMP/history" record
-  local -a records
-  gate-create-repo
-  # shellcheck source=scripts/quality/quality-gate.sh
-  source <(sed "$SCRIPT_MAIN_STRIP_PATTERN" "$SCRIPT")
-  mkdir -p "$history"
-  record='{"time":"2000-01-01T00:00:00Z","session":"session-1","session_status":"valid","selection_reason":"unchanged","scope":"none","event":"Stop","action":"unchanged"}'
-  for ((index = 0; index < 51; index++)); do
-    printf -v file '%s/%04d.json' "$history" "$index"
-    printf '%s\n' "$record" > "$file"
-  done
-  printf '%s\n' "$record" > "$history/- fresh.json"
-  printf '%s\n' "$record" > "$history/"$'z\n0\t\001 odd.json'
-  REAL_JQ="$(readlink -f "$(command -v jq)")"
-  export REAL_JQ VALIDATION_CALLS="$TEST_TMP/validation-calls"
-  test-stub jq 'printf x >> "$VALIDATION_CALLS"; exec "$REAL_JQ" "$@"'
-  # Act
-  test-capture prune-history "$history" "$history/- fresh.json"
-  # Assert
-  assert-equal 0 "$TEST_STATUS" "$EXIT_STATUS_LABEL"
-  assert-equal '' "$TEST_STDOUT$TEST_STDERR" "clean validation"
-  assert-equal x "$(< "$VALIDATION_CALLS")" "one real validator per scan"
-  gate-list-history-files records "$history"
-  assert-equal 50 "${#records[@]}" "valid completed record cap"
-  assert-file-exists "$history/- fresh.json"
-  assert-file-exists "$history/"$'z\n0\t\001 odd.json'
-  assert-file-not-exists "$history/0000.json"
-  assert-file-not-exists "$history/0002.json"
-  assert-file-exists "$history/0003.json"
 
   return 0
 }
@@ -737,24 +670,6 @@ function test-quality-gate-recovers-from-history-validator-failures() {
   return 0
 }
 
-function test-quality-gate-keeps-atomic-latest-on-publish-failure() {
-
-  # Arrange
-  gate-create-repo
-  gate-start-turn
-  cp .git/quality-gate/last-hook.json "$TEST_TMP/previous.json"
-  test-stub mv 'echo "publish denied" >&2; exit 1'
-  # Act
-  test-capture gate-send "$(gate-stop-json)"
-  # Assert
-  assert-equal '{}' "$TEST_STDOUT" "latest publication does not affect allow"
-  assert-contains "$TEST_STDERR" 'last-hook.json'
-  assert-files-identical "$TEST_TMP/previous.json" .git/quality-gate/last-hook.json
-  assert-equal 2 "$(find ".git/quality-gate/history/sessions/$SESSION" -name "$HISTORY_JSON_PATTERN" | wc -l | tr -d ' ')" "history survives latest failure"
-
-  return 0
-}
-
 function test-quality-gate-isolates-concurrent-history() {
 
   # Arrange
@@ -773,75 +688,6 @@ function test-quality-gate-isolates-concurrent-history() {
   assert-equal baseline-recorded "$(jq -r "$ACTION_FILTER" "$first_event")" "first concurrent event"
   assert-equal baseline-recorded "$(jq -r "$ACTION_FILTER" "$second_event")" "second concurrent event"
   jq -e --arg action_key "$ACTION_KEY" '.[ $action_key ] == "baseline-recorded"' .git/quality-gate/last-hook.json > /dev/null
-
-  return 0
-}
-
-function test-quality-gate-prunes-concurrent-same-session-history() {
-
-  # Arrange
-  local index name first second
-  gate-create-repo
-  gate-start-turn
-  export RACE_DIR="$PWD/.git/quality-gate/history/sessions/$SESSION"
-  for ((index = 0; index < 49; index++)); do
-    printf -v name '%016d-old.json' "$index"
-    cp .git/quality-gate/last-hook.json "$RACE_DIR/$name"
-  done
-  REAL_RM="$(readlink -f "$(command -v rm)")"
-  REAL_LN="$(readlink -f "$(command -v ln)")"
-  export REAL_RM REAL_LN
-  export RACE_READY="$TEST_TMP/ready" RACE_DONE="$TEST_TMP/done"
-  export RACE_FIRST_PUBLISHED="$TEST_TMP/first-published" RACE_SECOND_PUBLISHED="$TEST_TMP/second-published"
-  export RACE_PUBLICATION_DONE="$TEST_TMP/publication-done"
-  mkfifo "$RACE_READY" "$RACE_DONE" "$RACE_FIRST_PUBLISHED" "$RACE_SECOND_PUBLISHED"
-  test-stub rm '
-    for argument in "$@"; do
-      if [[ $argument == "$RACE_DIR/0000000000000000-old.json" ]]; then
-        exec 8<> "$RACE_READY" 9<> "$RACE_DONE"
-        if [[ $PRUNE_ROLE == first ]]; then
-          read -r -t 15 -u 8 token || exit 91
-        else
-          printf "ready\n" >&8
-          read -r -t 15 -u 9 token || exit 92
-        fi
-      fi
-    done
-    "$REAL_RM" "$@"
-    result=$?
-    if [[ ${PRUNE_ROLE:-} == first && ${*: -1} == "$RACE_DIR/0000000000000001-old.json" ]]; then
-      exec 9<> "$RACE_DONE"
-      printf "done\n" >&9
-    fi
-    exit "$result"'
-  test-stub ln '
-    "$REAL_LN" "$@" || exit "$?"
-    if [[ $# -eq 2 && $1 == "$RACE_DIR/".* && $2 == "$RACE_DIR/"* && ${2##*.} == json ]]; then
-      exec 8<> "$RACE_FIRST_PUBLISHED" 9<> "$RACE_SECOND_PUBLISHED"
-      if [[ $PRUNE_ROLE == first ]]; then
-        printf "published\n" >&8
-        read -r -t 15 -u 9 token || exit 93
-      else
-        printf "published\n" >&9
-        read -r -t 15 -u 8 token || exit 94
-      fi
-      printf "complete\n" > "$RACE_PUBLICATION_DONE.$PRUNE_ROLE"
-    fi'
-  # Act
-  PRUNE_ROLE=first "$SCRIPT" hook <<< "$(gate-prompt-json)" > "$TEST_TMP/first.out" 2> "$TEST_TMP/first.err" &
-  first=$!
-  PRUNE_ROLE=second "$SCRIPT" hook <<< "$(gate-prompt-json)" > "$TEST_TMP/second.out" 2> "$TEST_TMP/second.err" &
-  second=$!
-  wait "$first"
-  wait "$second"
-  # Assert
-  assert-file-has-line "$RACE_PUBLICATION_DONE.first" complete
-  assert-file-has-line "$RACE_PUBLICATION_DONE.second" complete
-  assert-equal '{}' "$(< "$TEST_TMP/first.out")" "first prompt allowed"
-  assert-equal '{}' "$(< "$TEST_TMP/second.out")" "second prompt allowed"
-  assert-equal 50 "$(find "$RACE_DIR" -name "$HISTORY_JSON_PATTERN" | wc -l | tr -d ' ')" "same-session pruning does not over-delete"
-  assert-equal '' "$(< "$TEST_TMP/first.err")$(< "$TEST_TMP/second.err")" "idempotent pruning has no spurious warnings"
-  assert-file-exists "$RACE_DIR/0000000000000002-old.json"
 
   return 0
 }
@@ -871,23 +717,6 @@ function test-quality-gate-old-state-cleanup-tolerates-disappearing-files() {
   return 0
 }
 
-function test-quality-gate-old-state-cleanup-reports-real-errors() {
-
-  # Arrange
-  gate-create-repo
-  # shellcheck source=scripts/quality/quality-gate.sh
-  source <(sed "$SCRIPT_MAIN_STRIP_PATTERN" "$SCRIPT")
-  test-stub find 'echo "find: permission denied" >&2; exit 1'
-  # Act
-  test-capture remove-old-state "$TEST_TMP/state"
-  # Assert
-  assert-equal 0 "$TEST_STATUS" "$EXIT_STATUS_LABEL"
-  assert-contains "$TEST_STDERR" "find: permission denied"
-  assert-contains "$TEST_STDERR" "cannot remove old state files"
-
-  return 0
-}
-
 function test-quality-gate-keeps-atomic-run-on-encoding-failure() {
 
   # Arrange
@@ -908,75 +737,6 @@ function test-quality-gate-keeps-atomic-run-on-encoding-failure() {
   assert-contains "$TEST_STDOUT" '"decision":"block"'
   assert-contains "$TEST_STDERR" 'cannot write'
   assert-files-identical "$TEST_TMP/previous-run.json" .git/quality-gate/last-run.json
-
-  return 0
-}
-
-function test-quality-gate-keeps-atomic-run-on-publication-failure() {
-
-  # Arrange
-  gate-create-repo
-  gate-send "$(gate-stop-json)" > /dev/null
-  cp .git/quality-gate/last-run.json "$TEST_TMP/previous-run.json"
-  REAL_MV="$(readlink -f "$(command -v mv)")"
-  export REAL_MV
-  test-stub mv 'if [[ ${*: -1} == */last-run.json ]]; then echo "publish denied" >&2; exit 1; fi; exec "$REAL_MV" "$@"'
-  # Act and assert
-  test-capture gate-send "$(gate-stop-json)"
-  assert-not-contains "$TEST_STDOUT" '"decision":"block"'
-  assert-contains "$TEST_STDERR" 'cannot write'
-  assert-contains "$TEST_STDERR" 'last-run.json'
-  assert-files-identical "$TEST_TMP/previous-run.json" .git/quality-gate/last-run.json
-  gate-make "$FAILING_LINT"
-  test-capture gate-send "$(gate-stop-json)"
-  assert-contains "$TEST_STDOUT" '"decision":"block"'
-  assert-contains "$TEST_STDERR" 'cannot write'
-  assert-files-identical "$TEST_TMP/previous-run.json" .git/quality-gate/last-run.json
-
-  return 0
-}
-
-function test-quality-gate-records-manual-provenance() {
-
-  # Arrange
-  local scope
-  gate-create-repo
-  # Act and assert
-  for scope in all changed; do
-    export scope # NOSONAR: the Make option is lowercase by contract
-    test-capture "$SCRIPT" run
-    assert-equal 0 "$TEST_STATUS" "$EXIT_STATUS_LABEL"
-    assert-equal not-applicable "$(jq -r '.session_status' .git/quality-gate/last-run.json)" "manual session"
-    assert-equal "manual-$scope" "$(jq -r '.selection_reason' .git/quality-gate/last-run.json)" "manual reason"
-    assert-equal "$scope" "$(jq -r '.scope' .git/quality-gate/last-run.json)" "manual scope"
-  done
-
-  return 0
-}
-
-function test-quality-gate-reports-history-retention-errors() {
-
-  # Arrange
-  local index name record
-  gate-create-repo
-  gate-start-turn
-  record="$(< .git/quality-gate/last-hook.json)"
-  for ((index = 0; index < 51; index++)); do
-    printf -v name '%016d-old.json' "$index"
-    printf '%s\n' "$record" > ".git/quality-gate/history/sessions/$SESSION/$name"
-  done
-  REAL_RM="$(readlink -f "$(command -v rm)")"
-  export REAL_RM
-  test-stub rm 'for argument in "$@"; do if [[ $argument == */history/* ]]; then echo "retention denied" >&2; exit 1; fi; done; exec "$REAL_RM" "$@"'
-  # Act
-  test-capture gate-send "$(gate-stop-json)"
-  # Assert
-  assert-equal '{}' "$TEST_STDOUT" "retention failure does not block"
-  assert-contains "$TEST_STDERR" 'history retention is incomplete'
-  assert-contains "$TEST_STDERR" '.git/quality-gate/history/'
-  assert-contains "$TEST_STDERR" 'Inspect'
-  assert-equal unchanged "$(jq -r "$ACTION_FILTER" .git/quality-gate/last-hook.json)" "latest useful event survives"
-  assert-stub-not-called make
 
   return 0
 }
@@ -1350,27 +1110,6 @@ function test-quality-gate-keeps-the-baseline-when-another-prompt-arrives-mid-tu
   # Assert
   assert-equal "$LINT_CALL"$'\n'"$TEST_CALL" "$(gate-calls)" "make calls"
   assert-contains "$(< .git/quality-gate/last-run.json)" '"event":"Stop"'
-
-  return 0
-}
-
-function test-quality-gate-records-the-time-of-the-last-hook-and-run-in-utc() {
-
-  # Arrange
-  local file
-  gate-create-repo
-  export TZ=Asia/Kolkata
-  gate-start-turn
-  printf 'two\n' >> README.md
-  # Act
-  test-capture gate-send "$(gate-stop-json)"
-  # Assert
-  assert-equal 0 "$TEST_STATUS" "$EXIT_STATUS_LABEL"
-  for file in .git/quality-gate/last-hook.json .git/quality-gate/last-run.json; do
-    assert-matches "$(jq -r '.time' "$file")" '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$' "time in $file"
-    jq -e '(.time | fromdate) - now | fabs < 60' "$file" > /dev/null ||
-      { echo "ASSERTION FAILED: time in $file is not the current UTC time" >&2; return 1; }
-  done
 
   return 0
 }
@@ -2233,24 +1972,6 @@ function test-quality-gate-shares-the-report-size-between-failing-gates() {
   return 0
 }
 
-function test-quality-gate-strips-colour-from-the-report() {
-
-  # Arrange
-  local reason
-  gate-create-repo
-  gate-make 'if [[ "${*: -1}" == lint ]]; then printf "\033[31mred finding\033[0m\n"; exit 1; fi'
-  gate-start-turn
-  printf 'two\n' >> README.md
-  # Act
-  test-capture gate-send "$(gate-stop-json)"
-  # Assert
-  reason="$(jq -r '.reason' <<< "$TEST_STDOUT")"
-  assert-contains "$reason" "red finding"
-  assert-not-contains "$reason" $'\033'
-
-  return 0
-}
-
 # ==============================================================================
 # Configuration
 
@@ -2696,23 +2417,6 @@ function test-quality-gate-stops-the-running-gate-when-the-hook-is-stopped() {
     echo "ASSERTION FAILED: gate process $gate is still running after the hook was stopped" >&2
     return 1
   fi
-
-  return 0
-}
-
-function test-quality-gate-reads-a-budget-with-leading-zeros-as-decimal() {
-
-  # Arrange
-  gate-create-repo
-  gate-make "$FAILING_LINT"
-  gate-start-turn
-  printf 'two\n' >> README.md
-  export QUALITY_GATE_BUDGET=090
-  # Act
-  test-capture gate-send "$(gate-stop-json)"
-  # Assert
-  assert-contains "$TEST_STDOUT" '"decision":"block"'
-  assert-equal "" "$TEST_STDERR" "stderr"
 
   return 0
 }

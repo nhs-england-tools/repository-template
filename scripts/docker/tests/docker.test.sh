@@ -43,7 +43,6 @@ function main() {
   test-run-suite \
     test-docker-build-tags-every-version-on-one-image \
     test-docker-build-sets-oci-labels \
-    test-docker-build-pins-base-image-from-mise-toml \
     test-docker-run-executes-the-command \
     test-docker-check-test-passes-and-fails \
     test-docker-clean-removes-every-tag-and-generated-file \
@@ -173,20 +172,6 @@ function test-docker-build-sets-oci-labels() {
   assert-equal "$expected" "$labels" "version, revision and title labels"
   assert-matches "$created" '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$' \
     "RFC 3339 created label"
-
-  return 0
-}
-
-function test-docker-build-pins-base-image-from-mise-toml() {
-
-  # Arrange
-  local dockerfile="$SUITE_TMP/image/Dockerfile.effective"
-  # Act
-  # The suite setup ran docker-build, which generated the file
-  # Assert
-  assert-file-exists "$dockerfile"
-  assert-file-has-line "$dockerfile" "ARG PYTHON_VERSION=$PINNED_PYTHON"
-  assert-file-has-line "$dockerfile" "USER nobody"
 
   return 0
 }

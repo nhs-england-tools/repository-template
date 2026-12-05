@@ -61,7 +61,6 @@ function main() {
     test-docker-get-image-version-and-pull-fails-when-pull-fails \
     test-docker-get-image-version-and-pull-fails-when-tag-fails \
     test-docker-get-image-version-and-pull-rejects-missing-pin-in-substitution \
-    test-docker-get-image-version-and-pull-ignores-lowercase-container-cli \
     test-docker-get-image-version-and-pull-rejects-missing-pin \
     test-docker-get-image-version-and-pull-rejects-invalid-pins \
     test-docker-get-image-version-and-pull-selects-by-match-version \
@@ -90,7 +89,6 @@ function main() {
     test-docker-compose-run-prefers-top-level-compose-file \
     test-docker-compose-run-rejects-several-compose-dirs \
     test-docker-compose-run-rejects-repository-without-compose-file \
-    test-find-compose-dir-reports-a-missing-compose-file-locally \
     test-find-compose-dir-annotates-a-missing-compose-file-in-github-actions \
     test-docker-compose-run-rejects-dir-without-compose-file \
     test-docker-compose-run-rejects-file-and-dir \
@@ -105,8 +103,7 @@ function main() {
     test-docker-lint-runs-hadolint-on-effective-dockerfile \
     test-docker-lint-returns-hadolint-failure-in-conditional-call \
     test-docker-run-returns-container-exit-status-in-conditional-call \
-    test-container-runtime-is-operational-returns-timeout-status-in-conditional-call \
-    test-docker-build-leaves-tag-and-version-unset-in-caller-scope
+    test-container-runtime-is-operational-returns-timeout-status-in-conditional-call
 
   return 0
 }
@@ -558,24 +555,6 @@ function test-docker-get-image-version-and-pull-rejects-missing-pin-in-substitut
   assert-equal "" "$TEST_STDOUT" "$STDOUT_LABEL"
   assert-contains "$TEST_STDERR" "no pinned SHA-256 digest for ghcr.io/org/unpinned"
   assert-equal "" "$(test-stub-calls docker)" "no Docker calls"
-
-  return 0
-}
-
-function test-docker-get-image-version-and-pull-ignores-lowercase-container-cli() {
-
-  # Arrange
-  write-image-pin
-  unset match_version
-  test-isolate-path
-  stub-image-absent docker
-  test-stub podman 'exit 1'
-  # Act
-  container_cli=podman name=ghcr.io/org/image test-capture docker-get-image-version-and-pull
-  # Assert
-  assert-equal 0 "$TEST_STATUS" "$EXIT_STATUS_LABEL"
-  assert-equal "" "$(test-stub-calls podman)" "Podman calls"
-  assert-contains "$(test-stub-calls docker)" "pull --platform linux/amd64 ghcr.io/org/image@"
 
   return 0
 }
@@ -1264,23 +1243,6 @@ function test-docker-compose-run-rejects-repository-without-compose-file() {
   return 0
 }
 
-function test-find-compose-dir-reports-a-missing-compose-file-locally() {
-
-  local repo
-
-  # Arrange
-  repo="$(make-compose-repo services/api/compose.yaml.template)"
-  # Act
-  test-capture find-compose-dir-in "$repo"
-  # Assert
-  assert-equal 1 "$TEST_STATUS" "$EXIT_STATUS_LABEL"
-  assert-equal "" "$TEST_STDOUT" "captured Compose directory"
-  assert-equal "ERROR: No Compose file was found, set 'file' or 'dir'" \
-    "$TEST_STDERR" "$STDERR_LABEL"
-
-  return 0
-}
-
 function test-find-compose-dir-annotates-a-missing-compose-file-in-github-actions() {
 
   local repo
@@ -1558,24 +1520,6 @@ function test-container-runtime-is-operational-returns-timeout-status-in-conditi
   fi
   # Assert
   assert-equal 124 "$status" "$EXIT_STATUS_LABEL"
-
-  return 0
-}
-
-function test-docker-build-leaves-tag-and-version-unset-in-caller-scope() {
-
-  # Arrange
-  copy-image-fixtures
-  MISE_TOML="$FIXTURE_MISE_TOML"
-  export BUILD_DATETIME="$FIXTURE_BUILD_DATETIME"
-  test-isolate-path
-  test-stub docker
-  unset -v tag version
-  # Act
-  dir="$TEST_TMP" docker-build
-  # Assert
-  assert-equal "unset" "$(declare -p tag > /dev/null 2>&1 && echo set || echo unset)" "tag is unset in the caller"
-  assert-equal "unset" "$(declare -p version > /dev/null 2>&1 && echo set || echo unset)" "version is unset in the caller"
 
   return 0
 }

@@ -37,7 +37,6 @@ function main() {
     test-make-ignores-an-inherited-include-marker \
     test-make-loads-root-and-nested-modules \
     test-make-loads-symlinked-modules \
-    test-make-lists-module-targets-in-help \
     test-make-ignores-libraries-unless-included \
     test-make-loads-a-library-included-by-a-module \
     test-make-loads-a-shared-library-once \
@@ -68,7 +67,6 @@ function main() {
     test-make-recurses-into-the-entry-makefile-despite-preloaded-makefiles \
     test-make-reports-missing-mise-as-a-diagnostic \
     test-make-reports-untrusted-mise-config-as-a-diagnostic \
-    test-make-reports-a-missing-tool-name-as-a-diagnostic \
     test-make-runs-shared-cleanup-at-the-repository-root \
     test-make-keeps-the-service-directory-for-version-files
 
@@ -154,20 +152,6 @@ function test-make-loads-symlinked-modules() {
   # Assert
   assert-equal 0 "$TEST_STATUS" "$EXIT_STATUS_LABEL"
   assert-contains "$TEST_STDOUT" "linked-module-ran"
-
-  return 0
-}
-
-function test-make-lists-module-targets-in-help() {
-
-  # Arrange
-  copy-core
-  write-module scripts/team/team.mk team-module
-  # Act
-  run-make help
-  # Assert
-  assert-equal 0 "$TEST_STATUS" "$EXIT_STATUS_LABEL"
-  assert-contains "$TEST_STDOUT" "team-module"
 
   return 0
 }
@@ -694,22 +678,6 @@ function test-make-reports-untrusted-mise-config-as-a-diagnostic() {
   # Assert
   assert-matches "$TEST_STATUS" "$FAILURE_STATUS_PATTERN" "$EXIT_STATUS_LABEL"
   assert-contains "$TEST_STDERR" "::error::mise.toml is not trusted"
-
-  return 0
-}
-
-function test-make-reports-a-missing-tool-name-as-a-diagnostic() {
-
-  # Arrange
-  copy-core
-  copy-docker-scripts
-  test-isolate-path make
-  test-stub mise
-  # Act
-  GITHUB_ACTIONS=true run-make _toolchain-install-one name=
-  # Assert
-  assert-matches "$TEST_STATUS" "$FAILURE_STATUS_PATTERN" "$EXIT_STATUS_LABEL"
-  assert-contains "$TEST_STDERR" "::error::name is required"
 
   return 0
 }

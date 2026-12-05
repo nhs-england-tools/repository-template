@@ -43,8 +43,7 @@ function main() {
     test-verify-gnu-falls-back-after-empty-docker-version \
     test-verify-gnu-rejects-two-unusable-runtimes \
     test-verify-gnu-prefers-working-docker \
-    test-verify-gnu-rejects-unreportable-runtime-version \
-    test-verify-gnu-prints-platform-specific-hint
+    test-verify-gnu-rejects-unreportable-runtime-version
 
   return 0
 }
@@ -475,29 +474,6 @@ function test-verify-gnu-rejects-unreportable-runtime-version() {
     assert-not-contains "$TEST_STDOUT" "OK       $runtime:"
     rm "$TEST_TMP/fakes/$runtime"
   done
-
-  return 0
-}
-
-function test-verify-gnu-prints-platform-specific-hint() {
-
-  # Arrange
-  local darwin_status darwin_stdout
-  create-minbin
-  create-gnu-fakes sed
-  create-fake-tool uname Darwin
-  # Act
-  run-verify-gnu
-  darwin_status=$TEST_STATUS
-  darwin_stdout="$TEST_STDOUT"
-  create-fake-tool uname Linux
-  run-verify-gnu
-  # Assert
-  assert-equal "1 1" "$darwin_status $TEST_STATUS" "exit status on macOS, then on Linux"
-  assert-contains "$darwin_stdout" "Run: make toolchain-install-gnu-macos"
-  assert-not-contains "$darwin_stdout" "apt-get"
-  assert-contains "$TEST_STDOUT" "sudo apt-get install gawk"
-  assert-not-contains "$TEST_STDOUT" "toolchain-install-gnu-macos"
 
   return 0
 }

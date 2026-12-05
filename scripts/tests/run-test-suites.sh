@@ -7,9 +7,7 @@ set -euo pipefail
 # named '*.test.sh' that is tracked or untracked and not ignored, and a suite
 # that is not executable fails. Paths remain NUL-safe throughout discovery and
 # execution. Suites in submodules or nested repositories are found only when
-# 'dir' points inside them. Loadout-managed directories, such as
-# 'scripts/hooks', are git-ignored here, so their suites belong to the loadout
-# repository.
+# 'dir' points inside them.
 #
 # Usage:
 #   $ [options] ./run-test-suites.sh

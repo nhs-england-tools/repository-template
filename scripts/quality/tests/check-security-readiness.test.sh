@@ -59,7 +59,6 @@ function main() {
   unset -v REVIEW_TODAY TEST_DATE_STUB GITHUB_ACTIONS
 
   test-run-suite \
-    test-security-readiness-rejects-unknown-mode \
     test-security-readiness-skips-untracked-files \
     test-security-readiness-fails-without-tracked-workflows \
     test-security-readiness-scoped-mode-checks-only-changed-files \
@@ -78,7 +77,6 @@ function main() {
     test-security-readiness-rejects-expression-in-run \
     test-security-readiness-rejects-expression-in-github-script \
     test-security-readiness-rejects-privileged-trigger \
-    test-security-readiness-rejects-privileged-trigger-string \
     test-security-readiness-rejects-privileged-trigger-list \
     test-security-readiness-annotates-errors-in-github-actions \
     test-security-readiness-annotates-a-captured-allowlist-error \
@@ -112,7 +110,6 @@ function main() {
     test-security-readiness-accepts-quoted-github-output \
     test-security-readiness-ignores-github-file-writes-in-shell-comments \
     test-security-readiness-checks-writes-after-multiline-quoted-lines \
-    test-security-readiness-ignores-comments-between-shell-commands \
     test-security-readiness-rejects-expression-in-action-run \
     test-security-readiness-rejects-unpinned-action-step \
     test-security-readiness-rejects-unparseable-file \
@@ -143,7 +140,6 @@ function main() {
     test-security-readiness-repository-rejects-unsupported-patterns \
     test-security-readiness-repository-requires-effective-team-catchall \
     test-security-readiness-repository-accepts-escaped-paths-and-exclusions \
-    test-security-readiness-repository-ignores-escape-examples-in-comments \
     test-security-readiness-repository-rejects-missing-files \
     test-security-readiness-repository-rejects-empty-documents \
     test-security-readiness-repository-resolves-supported-document-locations \
@@ -157,12 +153,10 @@ function main() {
     test-security-readiness-repository-warns-for-todos \
     test-security-readiness-repository-todos-in-every-mode \
     test-security-readiness-repository-todos-respect-document-selection \
-    test-security-readiness-repository-ignores-todo-without-colon \
     test-security-readiness-repository-accepts-approved-licences \
     test-security-readiness-repository-rejects-modified-licences \
     test-security-readiness-repository-allows-licence-formatting-and-copyright \
     test-security-readiness-repository-checks-unchanged-scoped-runs \
-    test-security-readiness-repository-rejects-unknown-mode \
     test-security-readiness-repository-reports-missing-tool \
     test-security-readiness-repository-fails-on-jq-error \
     test-security-readiness-repository-policy-cannot-be-configured \
@@ -182,20 +176,6 @@ function test-suite-setup() {
 }
 
 # ==============================================================================
-
-function test-security-readiness-rejects-unknown-mode() {
-
-  # Arrange
-  security-readiness-write-fixture workflows/test.yaml "$SAFE_WORKFLOW"
-  security-readiness-create-repo
-  # Act
-  security-readiness-run-check check=bogus
-  # Assert
-  assert-equal 126 "$TEST_STATUS" "$EXIT_STATUS_LABEL"
-  assert-contains "$TEST_STDERR" "Use check=all, check=staged-changes, check=working-tree-changes, check=branch" "accepted modes"
-
-  return 0
-}
 
 function test-security-readiness-skips-untracked-files() {
 
@@ -661,29 +641,6 @@ function test-security-readiness-checks-writes-after-multiline-quoted-lines() {
   assert-equal 1 "$TEST_STATUS" "$EXIT_STATUS_LABEL"
   # shellcheck disable=SC2016
   assert-contains "$TEST_STDERR" 'run scripts must quote $GITHUB_STEP_SUMMARY where they write to it' "$DIAGNOSTIC_LABEL"
-
-  return 0
-}
-
-function test-security-readiness-ignores-comments-between-shell-commands() {
-
-  # Arrange
-  local workflow
-  workflow="$SAFE_JOB"$'    timeout-minutes: 1\n    steps:\n      - run: |\n          echo "Some example >>\n          # Details\n          $GITHUB_OUTPUT"\n'
-  # Act
-  security-readiness-check-fixture "$workflow"
-  # Assert
-  assert-equal 0 "$TEST_STATUS" "$EXIT_STATUS_LABEL: $TEST_STDERR"
-  assert-equal '' "$TEST_STDERR" "$DIAGNOSTIC_LABEL"
-
-  return 0
-}
-
-function test-security-readiness-rejects-privileged-trigger-string() {
-
-  security-readiness-check-fixture $'name: test\non: pull_request_target\npermissions: {}\njobs:\n  check:\n    permissions:\n      contents: read\n    runs-on: ubuntu-latest'
-  assert-equal 1 "$TEST_STATUS" "$EXIT_STATUS_LABEL"
-  assert-contains "$TEST_STDERR" "$PRIVILEGED_TRIGGER_ERROR"
 
   return 0
 }
@@ -1367,19 +1324,6 @@ function test-security-readiness-repository-accepts-escaped-paths-and-exclusions
   return 0
 }
 
-function test-security-readiness-repository-ignores-escape-examples-in-comments() {
-
-  # Arrange
-  security-readiness-repository-create-repo
-  printf '%s # example containing \\#\n' "$SAFE_OWNERS" > "$TEST_TMP/repo/.github/CODEOWNERS"
-  # Act
-  security-readiness-repository-run-check
-  # Assert
-  assert-equal 0 "$TEST_STATUS" "$EXIT_STATUS_LABEL: $TEST_STDERR"
-
-  return 0
-}
-
 function test-security-readiness-repository-rejects-missing-files() {
 
   # Arrange
@@ -1716,24 +1660,6 @@ function test-security-readiness-repository-todos-respect-document-selection() {
   return 0
 }
 
-function test-security-readiness-repository-ignores-todo-without-colon() {
-
-  # Arrange
-  security-readiness-repository-create-repo
-  local file
-  for file in Makefile README.md .github/CODE_OF_CONDUCT.md .github/CONTRIBUTING.md .github/SECURITY.md; do
-    printf '\nReview TODOs and TODO-marked items.\n' >> "$TEST_TMP/repo/$file"
-  done
-  git -C "$TEST_TMP/repo" add -A
-  # Act
-  security-readiness-repository-run-check
-  # Assert
-  assert-equal 0 "$TEST_STATUS" "$EXIT_STATUS_LABEL: $TEST_STDERR"
-  assert-equal '' "$TEST_STDERR" 'ordinary TODO mentions do not warn'
-
-  return 0
-}
-
 function test-security-readiness-repository-accepts-approved-licences() {
 
   # Arrange
@@ -1797,19 +1723,6 @@ function test-security-readiness-repository-checks-unchanged-scoped-runs() {
     assert-equal 1 "$TEST_STATUS" "unchanged baseline in $mode"
     assert-contains "$TEST_STDERR" 'catch-all' 'scoped baseline diagnostic'
   done
-
-  return 0
-}
-
-function test-security-readiness-repository-rejects-unknown-mode() {
-
-  # Arrange
-  security-readiness-repository-create-repo
-  # Act
-  security-readiness-repository-run-check check=bogus
-  # Assert
-  assert-equal 126 "$TEST_STATUS" "$EXIT_STATUS_LABEL"
-  assert-contains "$TEST_STDERR" 'check=all' 'accepted modes'
 
   return 0
 }

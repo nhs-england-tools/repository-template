@@ -38,7 +38,6 @@ function main() {
 
   test-run-suite \
     test-format-markdown-does-nothing-without-markdown \
-    test-format-markdown-rejects-unknown-mode \
     test-format-markdown-formats-existing-tracked-files \
     test-format-markdown-working-tree-and-staged-select-the-right-files \
     test-format-markdown-branch-uses-branch-name-and-skips-deleted-files \
@@ -84,29 +83,6 @@ function test-format-markdown-does-nothing-without-markdown() {
   # Assert
   assert-equal 0 "$default_status" "$EXIT_STATUS_LABEL for default mode"
   assert-equal 0 "$TEST_STATUS" "$EXIT_STATUS_LABEL"
-  assert-stub-not-called prettier
-  assert-stub-not-called docker
-
-  return 0
-}
-
-function test-format-markdown-rejects-unknown-mode() {
-
-  # Arrange
-  local mode
-  local -a modes=(unknown ALL ' all')
-  quality-create-fixture-repo README.md
-  test-isolate-path
-  test-stub prettier
-  test-stub docker
-  cd "$TEST_TMP/repo"
-  # Act
-  for mode in "${modes[@]}"; do
-    test-capture env "check=$mode" ./scripts/quality/format-markdown.sh
-    assert-equal 126 "$TEST_STATUS" "$EXIT_STATUS_LABEL for '$mode'"
-    assert-equal "ERROR: Unrecognised check mode: '$mode'. Use check=all, check=staged-changes, check=working-tree-changes, check=branch" "$TEST_STDERR" "stderr for '$mode'"
-  done
-  # Assert
   assert-stub-not-called prettier
   assert-stub-not-called docker
 

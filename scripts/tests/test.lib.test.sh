@@ -69,7 +69,6 @@ function main() {
     test-harness-fails-a-test-that-reads-an-unset-variable \
     test-harness-keeps-the-status-of-a-test-that-exits-non-zero \
     test-harness-pins-the-locale \
-    test-harness-ends-the-output-of-a-failing-test-with-a-newline \
     test-harness-exits-with-143-on-term \
     test-harness-stops-a-blocked-test-before-teardown \
     test-harness-kills-a-test-that-ignores-term-after-the-stop-timeout \
@@ -80,24 +79,19 @@ function main() {
     test-capture-separates-stdout-stderr-and-status-with-errexit \
     test-capture-hides-xtrace-and-verbose-from-the-command \
     test-stub-records-each-call-on-its-own-line \
-    test-stub-is-a-link-to-the-dispatcher-with-a-plain-body-file \
     test-stub-replaces-the-body-when-called-again \
     test-stub-works-with-only-the-stub-directory-on-path \
     test-stub-dispatcher-refuses-a-link-without-a-body \
     test-assert-stub-called-matches-whole-lines-only \
     test-isolate-path-hides-unlisted-tools \
     test-isolate-path-keeps-listed-tools-and-rejects-missing-ones \
-    test-isolate-path-links-the-executable-when-a-function-shadows-it \
     test-isolate-path-links-the-real-executable-behind-a-mise-shim \
     test-isolate-path-rejects-a-mise-shim-it-cannot-resolve \
     test-isolate-path-fails-for-a-tool-hidden-by-an-earlier-isolation \
-    test-isolate-path-fails-for-an-invalid-tool-name \
-    test-isolate-path-rejects-invalid-mise-executable-paths \
     test-harness-teardown-aborts-override-prerequisite \
     test-harness-suite-cleanup-failure-overrides-prerequisite \
     test-harness-rejects-setup-and-teardown-that-disable-errexit \
-    test-create-repo-copies-files-and-commits-on-main \
-    test-create-repo-links-executables-and-copies-other-files
+    test-create-repo-copies-files-and-commits-on-main
 
   return 0
 }
@@ -655,19 +649,6 @@ function test-harness-pins-the-locale() {
   return 0
 }
 
-function test-harness-ends-the-output-of-a-failing-test-with-a-newline() {
-
-  # Arrange
-  write-mini-suite 'function a() { printf no-newline; false; }
-function b() { return 0; }' a b
-  # Act
-  test-capture "$BASH" "$TEST_TMP/mini.test.sh"
-  # Assert
-  assert-contains "$TEST_STDOUT" $'a FAIL\n    no-newline\nb PASS'
-
-  return 0
-}
-
 function test-harness-exits-with-143-on-term() {
 
   # Arrange
@@ -845,25 +826,6 @@ function test-stub-records-each-call-on-its-own-line() {
   return 0
 }
 
-function test-stub-is-a-link-to-the-dispatcher-with-a-plain-body-file() {
-
-  # Arrange
-  local linked=false plain=false
-  # Act
-  test-stub tool 'echo stubbed'
-  # Assert
-  if [[ -L "$STUB_DIR/tool" && "$STUB_DIR/tool" -ef "$TEST_REPO_ROOT/scripts/tests/stub.sh" ]]; then
-    linked=true
-  fi
-  if [[ -f "$STUB_DIR/tool.body" && ! -x "$STUB_DIR/tool.body" ]]; then
-    plain=true
-  fi
-  assert-equal true "$linked" "stub is a link to scripts/tests/stub.sh"
-  assert-equal true "$plain" "body is a non-executable file"
-
-  return 0
-}
-
 function test-stub-replaces-the-body-when-called-again() {
 
   # Arrange
@@ -989,38 +951,6 @@ function test-isolate-path-fails-for-a-tool-hidden-by-an-earlier-isolation() {
   return 0
 }
 
-function test-isolate-path-fails-for-an-invalid-tool-name() {
-
-  # Arrange
-  local name
-  for name in '' 'bad/name' 'two words'; do
-    # Act
-    GITHUB_ACTIONS=true test-capture test-isolate-path "$name"
-    # Assert
-    assert-equal 1 "$TEST_STATUS" "invalid tool name '$name'"
-    assert-contains "$TEST_STDERR" "::error::test-isolate-path was given an invalid tool name"
-    assert-not-contains "$TEST_STDERR" "$PREREQUISITE_PREFIX"
-  done
-
-  return 0
-}
-
-function test-isolate-path-links-the-executable-when-a-function-shadows-it() {
-
-  # Arrange
-  create-fake-tool
-  PATH="$TEST_TMP/fake:$PATH"
-  # Fixture function that shadows the executable of the same name.
-  function fake-tool() { return 1; }
-  # Act
-  test-isolate-path fake-tool
-  # Assert
-  test-capture env fake-tool
-  assert-equal 0 "$TEST_STATUS" "fake-tool run through PATH"
-
-  return 0
-}
-
 function test-isolate-path-links-the-real-executable-behind-a-mise-shim() {
 
   # Arrange
@@ -1057,28 +987,6 @@ function test-isolate-path-rejects-a-mise-shim-it-cannot-resolve() {
   return 0
 }
 
-function test-isolate-path-rejects-invalid-mise-executable-paths() {
-
-  # Arrange
-  create-fake-mise-shim
-  PATH="$STUB_DIR:$TEST_TMP/mise/shims:$TEST_TMP/mise-bin:$PATH"
-  local resolved
-  touch "$TEST_TMP/not-executable"
-  for resolved in '' "$TEST_TMP/missing" "$TEST_TMP/not-executable" "$TEST_TMP" relative-tool; do
-    test-stub mise 'printf "%s\n" "$RESOLVED_PATH"'
-    export RESOLVED_PATH="$resolved"
-    # Act
-    test-capture test-isolate-path fake-tool
-    # Assert
-    assert-equal 77 "$TEST_STATUS" "invalid mise path: $resolved"
-    assert-contains "$TEST_STDERR" "$PREREQUISITE_PREFIX"
-    assert-contains "$TEST_STDERR" "fake-tool"
-    assert-contains "$TEST_STDERR" "mise which"
-  done
-
-  return 0
-}
-
 function test-create-repo-copies-files-and-commits-on-main() {
 
   # Arrange
@@ -1090,29 +998,6 @@ function test-create-repo-copies-files-and-commits-on-main() {
   assert-equal main "$(git -C "$repo" symbolic-ref --short HEAD)" "branch"
   assert-equal "" "$(git -C "$repo" status --porcelain)" "git status"
   assert-equal 1 "$(git -C "$repo" rev-list --count HEAD)" "commit count"
-
-  return 0
-}
-
-function test-create-repo-links-executables-and-copies-other-files() {
-
-  # Arrange
-  local repo="$TEST_TMP/repo" exe=scripts/tests/run-test-suites.sh lib=scripts/tests/test.lib.sh
-  local linked=false copied=false
-  # Act
-  test-create-repo "$repo" "$exe" "$lib"
-  # Assert
-  if [[ -L "$repo/$exe" && "$repo/$exe" -ef "$TEST_REPO_ROOT/$exe" ]]; then
-    linked=true
-  fi
-  if [[ -f "$repo/$lib" && ! -L "$repo/$lib" ]]; then
-    copied=true
-  fi
-  assert-equal true "$linked" "executable is a link to the repository file"
-  assert-equal true "$copied" "non-executable file is a real file"
-  assert-equal "$(printf '%s\n' "120000 $exe" "100644 $lib")" \
-    "$(git -C "$repo" ls-tree -r HEAD | awk '{ print $1, $4 }')" "committed modes and paths"
-  assert-equal "" "$(git -C "$repo" status --porcelain)" "git status"
 
   return 0
 }

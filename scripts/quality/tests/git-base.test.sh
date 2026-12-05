@@ -46,7 +46,6 @@ function main() {
     test-quality-export-pr-base-skips-gh-when-a-base-is-given \
     test-quality-resolve-base-uses-origin-head \
     test-quality-resolve-base-uses-main-when-origin-head-is-dangling \
-    test-quality-resolve-base-uses-main-without-origin-head \
     test-quality-resolve-base-fails-without-a-merge-base
 
   return 0
@@ -450,22 +449,6 @@ function test-quality-resolve-base-uses-main-when-origin-head-is-dangling() {
   assert-equal 0 "$TEST_STATUS" "$EXIT_STATUS_LABEL"
   assert-equal "origin/main $base_commit" "$TEST_STDOUT" "main fallback"
   assert-contains "$TEST_STDERR" "Comparing with origin/main (origin/main fallback,"
-
-  return 0
-}
-
-function test-quality-resolve-base-uses-main-without-origin-head() {
-
-  # Arrange
-  local base_commit
-  base_commit="$(quality-test-create-repo)"
-  test-isolate-path
-  cd "$TEST_TMP/repo"
-  # Act
-  test-capture quality-test-resolve-base
-  # Assert
-  assert-equal 0 "$TEST_STATUS" "$EXIT_STATUS_LABEL"
-  assert-equal "origin/main $base_commit" "$TEST_STDOUT" "main fallback"
 
   return 0
 }

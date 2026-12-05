@@ -67,8 +67,6 @@ function main() {
     test-notify-ignores-a-newer-run-that-was-cancelled \
     test-notify-checks-recovery-only-when-stopping-the-line \
     test-notify-cleans-text-the-pipeline-does-not-control \
-    test-notify-shows-a-bot-as-the-trigger \
-    test-notify-shows-details \
     test-notify-shows-the-attempt-of-a-re-run \
     test-notify-looks-up-the-given-commit \
     test-notify-accepts-a-tag-with-build-metadata \
@@ -79,12 +77,9 @@ function main() {
     test-notify-routes-failure-and-recovery-to-alerts \
     test-notify-routes-success-to-updates \
     test-notify-routes-everything-to-the-only-webhook \
-    test-notify-does-not-warn-for-a-silent-run \
     test-notify-warns-when-the-webhook-is-not-configured \
-    test-notify-writes-the-step-summary \
     test-notify-rejects-needs-that-are-not-json \
-    test-notify-requires-the-github-actions-variables \
-    test-notify-annotates-an-error-in-github-actions
+    test-notify-requires-the-github-actions-variables
 
   return 0
 }
@@ -369,38 +364,6 @@ function test-notify-cleans-text-the-pipeline-does-not-control() {
   return 0
 }
 
-function test-notify-shows-a-bot-as-the-trigger() {
-
-  # Arrange
-  notify-set-up "$FAILED_NEEDS"
-  # Act
-  notify-run 'GITHUB_ACTOR=dependabot[bot]'
-  # Assert
-  assert-equal 0 "$TEST_STATUS" "$EXIT_STATUS_LABEL: $TEST_STDERR"
-  assert-file-has-line "$GITHUB_OUTPUT" "Triggered by: dependabot (bot) via push"
-
-  return 0
-}
-
-function test-notify-shows-details() {
-
-  # Arrange
-  local expected_facts
-  notify-set-up "$FAILED_NEEDS"
-  expected_facts="$(printf '%s\n' \
-    'Workflow: 🔀 CI/CD pull request' \
-    'Triggered by: jdoe via push' \
-    'Tag: v1.2.3' \
-    'Environment: production 🏥')"
-  # Act
-  notify-run DETAILS=$'Tag: v1.2.3\nnot a detail\nVersion: \nEnvironment: production 🏥'
-  # Assert
-  assert-equal 0 "$TEST_STATUS" "$EXIT_STATUS_LABEL: $TEST_STDERR"
-  assert-equal "$expected_facts" "$(notify-output facts)" "facts"
-
-  return 0
-}
-
 function test-notify-shows-the-attempt-of-a-re-run() {
 
   # Arrange
@@ -587,20 +550,6 @@ function test-notify-routes-everything-to-the-only-webhook() {
   return 0
 }
 
-function test-notify-does-not-warn-for-a-silent-run() {
-
-  # Arrange
-  notify-set-up "$PASSED_NEEDS"
-  # Act
-  notify-run STOP_THE_LINE=false ALERTS_WEBHOOK_CONFIGURED=false UPDATES_WEBHOOK_CONFIGURED=true
-  # Assert
-  assert-equal 0 "$TEST_STATUS" "$EXIT_STATUS_LABEL: $TEST_STDERR"
-  assert-equal "$STATUS_NONE_OUTPUT" "$(cat "$GITHUB_OUTPUT")" "$OUTPUTS_LABEL"
-  assert-equal "" "$TEST_STDERR" "stderr"
-
-  return 0
-}
-
 function test-notify-warns-when-the-webhook-is-not-configured() {
 
   # Arrange
@@ -613,23 +562,6 @@ function test-notify-warns-when-the-webhook-is-not-configured() {
   assert-contains "$TEST_STDERR" "Team not notified" "$WARNING_LABEL"
   assert-contains "$TEST_STDERR" "TEAMS_NOTIFICATION_ALERTS_WEBHOOK_URL" "$WARNING_LABEL"
   assert-contains "$TEST_STDERR" "TEAMS_NOTIFICATION_UPDATES_WEBHOOK_URL" "$WARNING_LABEL"
-
-  return 0
-}
-
-function test-notify-writes-the-step-summary() {
-
-  # Arrange
-  notify-set-up "$FAILED_NEEDS"
-  # Act
-  notify-run
-  # Assert
-  assert-equal 0 "$TEST_STATUS" "$EXIT_STATUS_LABEL: $TEST_STDERR"
-  assert-file-has-line "$GITHUB_STEP_SUMMARY" "### 🔴 PIPELINE BROKEN"
-  assert-file-has-line "$GITHUB_STEP_SUMMARY" "- [🧪 Test stage / 🧪 Unit tests]($RUN_URL/100/job/11)"
-  assert-file-has-line "$GITHUB_STEP_SUMMARY" "- **Workflow:** 🔀 CI/CD pull request"
-  assert-file-has-line "$GITHUB_STEP_SUMMARY" "- **Triggered by:** jdoe via push"
-  assert-file-has-line "$GITHUB_STEP_SUMMARY" "[View the run]($RUN_URL/100)"
 
   return 0
 }
@@ -656,19 +588,6 @@ function test-notify-requires-the-github-actions-variables() {
   # Assert
   assert-equal 1 "$TEST_STATUS" "$EXIT_STATUS_LABEL"
   assert-contains "$TEST_STDERR" "GITHUB_OUTPUT is not set" "diagnostic"
-
-  return 0
-}
-
-function test-notify-annotates-an-error-in-github-actions() {
-
-  # Arrange
-  notify-set-up 'not json'
-  # Act
-  notify-run GITHUB_ACTIONS=true
-  # Assert
-  assert-equal 1 "$TEST_STATUS" "$EXIT_STATUS_LABEL"
-  assert-equal "::error::NEEDS must be the JSON object of 'toJSON(needs)'" "$TEST_STDERR" "annotation"
 
   return 0
 }

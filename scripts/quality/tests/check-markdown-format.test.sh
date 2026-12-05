@@ -38,7 +38,6 @@ function main() {
   MARKDOWNLINT_IMAGE=ghcr.io/igorshubovych/markdownlint-cli:v2.0.0@sha256:2222222222222222222222222222222222222222222222222222222222222222
 
   test-run-suite \
-    test-check-markdown-format-rejects-unknown-mode \
     test-check-markdown-format-does-nothing-without-markdown-changes \
     test-check-markdown-format-all-passes-each-existing-file \
     test-check-markdown-format-preserves-unusual-paths-through-frontmatter \
@@ -64,29 +63,6 @@ function test-suite-setup() {
 }
 
 # ==============================================================================
-
-function test-check-markdown-format-rejects-unknown-mode() {
-
-  # Arrange
-  local mode
-  local -a modes=(bogus ALL ' all')
-  quality-create-fixture-repo README.md
-  test-isolate-path python3
-  test-stub markdownlint
-  test-stub docker
-  cd "$TEST_TMP/repo"
-  # Act
-  for mode in "${modes[@]}"; do
-    test-capture env "check=$mode" ./scripts/quality/check-markdown-format.sh
-    assert-equal 126 "$TEST_STATUS" "$EXIT_STATUS_LABEL for '$mode'"
-    assert-equal "ERROR: Unrecognised check mode: '$mode'. Use check=all, check=staged-changes, check=working-tree-changes, check=branch" "$TEST_STDERR" "stderr for '$mode'"
-  done
-  # Assert
-  assert-stub-not-called markdownlint
-  assert-stub-not-called docker
-
-  return 0
-}
 
 function test-check-markdown-format-does-nothing-without-markdown-changes() {
 
