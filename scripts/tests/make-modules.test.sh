@@ -20,6 +20,8 @@ source "$(dirname "${BASH_SOURCE[0]}")/test.lib.sh"
 readonly EXIT_STATUS_LABEL='exit status'
 readonly TEAM_MODULE_OUTPUT='team-module-ran'
 readonly FAILURE_STATUS_PATTERN='^[1-9][0-9]*$'
+readonly TEMPLATE_FAST='template fast'
+readonly REPOSITORY_FAST='repository fast'
 
 function main() {
 
@@ -32,6 +34,15 @@ function main() {
     CONFIRM UNTRACKED UNSTAGED GITHUB_ACTIONS
 
   test-run-suite \
+    test-test-targets-select-owner-and-tier \
+    test-test-all-continues-after-extension-failures \
+    test-test-all-continues-after-bash-failure \
+    test-test-continues-after-a-failed-leaf \
+    test-quality-gate-target-publishes-a-pass \
+    test-quality-gate-target-publishes-a-prerequisite-only-outcome \
+    test-quality-gate-target-fails-when-any-part-fails \
+    test-quality-gate-target-runs-make-from-a-path-with-spaces \
+    test-test-leaves-do-not-publish-hook-verdicts \
     test-make-runs-without-modules \
     test-make-lists-raw-variable-definitions \
     test-make-ignores-an-inherited-include-marker \
@@ -74,6 +85,187 @@ function main() {
 }
 
 # ==============================================================================
+
+function test-test-targets-select-owner-and-tier() {
+
+  # Arrange
+  prepare-test-target-fixture
+  touch "$TEST_TMP/tree/"{test,test-slow,test-all,test-template-fast,test-template-slow,test-bash-fast,test-bash-slow}
+  # Act and assert
+  run-make test
+  assert-equal 0 "$TEST_STATUS" "$EXIT_STATUS_LABEL: $TEST_STDERR"
+  assert-file-has-line "$TEST_INVOCATION_LOG" "$TEMPLATE_FAST"
+  assert-file-has-line "$TEST_INVOCATION_LOG" "$REPOSITORY_FAST"
+  assert-equal 2 "$(wc -l < "$TEST_INVOCATION_LOG" | tr -d ' ')" "fast leaves"
+  : > "$TEST_INVOCATION_LOG"
+  run-make -j test-slow
+  assert-equal 0 "$TEST_STATUS" "$EXIT_STATUS_LABEL: $TEST_STDERR"
+  assert-file-has-line "$TEST_INVOCATION_LOG" "template slow"
+  assert-file-has-line "$TEST_INVOCATION_LOG" "repository slow"
+  assert-equal 2 "$(wc -l < "$TEST_INVOCATION_LOG" | tr -d ' ')" "slow leaves"
+  : > "$TEST_INVOCATION_LOG"
+  run-make -j test-all
+  assert-equal 0 "$TEST_STATUS" "$EXIT_STATUS_LABEL: $TEST_STDERR"
+  assert-contains "$TEST_STDOUT" "no tier exclusions overall"
+  assert-equal 4 "$(wc -l < "$TEST_INVOCATION_LOG" | tr -d ' ')" "all leaves"
+  assert-file-has-line "$TEST_INVOCATION_LOG" "$TEMPLATE_FAST"
+  assert-file-has-line "$TEST_INVOCATION_LOG" "$REPOSITORY_FAST"
+  assert-file-has-line "$TEST_INVOCATION_LOG" "template slow"
+  assert-file-has-line "$TEST_INVOCATION_LOG" "repository slow"
+  run-make help
+  assert-contains "$TEST_STDOUT" "test-slow"
+  assert-contains "$TEST_STDOUT" "test-all"
+
+  return 0
+}
+
+function test-test-all-continues-after-extension-failures() {
+
+  # Arrange
+  prepare-test-target-fixture
+  mkdir -p "$TEST_TMP/tree/scripts/example-module"
+  printf '%s\n' \
+    'test: example-fast-failure example-fast-pass' \
+    'test-slow: example-slow-failure example-slow-pass' \
+    'example-fast-failure example-slow-failure:' \
+    $'\tprintf "%s\\n" "$@" >> "$$TEST_INVOCATION_LOG"' \
+    $'\texit 1' \
+    'example-fast-pass example-slow-pass:' \
+    $'\tprintf "%s\\n" "$@" >> "$$TEST_INVOCATION_LOG"' \
+    > "$TEST_TMP/tree/scripts/example-module/example-module.mk"
+  # Act
+  run-make -j test-all
+  # Assert
+  assert-matches "$TEST_STATUS" '^[1-9][0-9]*$' "$EXIT_STATUS_LABEL"
+  assert-file-has-line "$TEST_INVOCATION_LOG" "$TEMPLATE_FAST"
+  assert-file-has-line "$TEST_INVOCATION_LOG" "$REPOSITORY_FAST"
+  assert-file-has-line "$TEST_INVOCATION_LOG" "template slow"
+  assert-file-has-line "$TEST_INVOCATION_LOG" "repository slow"
+  assert-file-has-line "$TEST_INVOCATION_LOG" "example-fast-failure"
+  assert-file-has-line "$TEST_INVOCATION_LOG" "example-fast-pass"
+  assert-file-has-line "$TEST_INVOCATION_LOG" "example-slow-failure"
+  assert-file-has-line "$TEST_INVOCATION_LOG" "example-slow-pass"
+
+  return 0
+}
+
+function test-test-leaves-do-not-publish-hook-verdicts() {
+
+  # Arrange
+  prepare-test-target-fixture
+  export QUALITY_GATE_RESULT_FILE="$TEST_TMP/result"
+  printf 'fail\n' > "$QUALITY_GATE_RESULT_FILE"
+  # Act
+  run-make test
+  # Assert
+  assert-equal 0 "$TEST_STATUS" "$EXIT_STATUS_LABEL: $TEST_STDERR"
+  assert-equal fail "$(cat "$QUALITY_GATE_RESULT_FILE")" "aggregate verdict preserved"
+
+  return 0
+}
+
+function test-test-all-continues-after-bash-failure() {
+
+  # Arrange
+  prepare-test-target-fixture
+  export FAIL_TEST_SELECTION="$TEMPLATE_FAST"
+  # Act
+  run-make test-all
+  # Assert
+  assert-matches "$TEST_STATUS" '^[1-9][0-9]*$' "$EXIT_STATUS_LABEL"
+  assert-equal 4 "$(wc -l < "$TEST_INVOCATION_LOG" | tr -d ' ')" "every leaf runs once"
+  assert-file-has-line "$TEST_INVOCATION_LOG" "$TEMPLATE_FAST"
+  assert-file-has-line "$TEST_INVOCATION_LOG" "$REPOSITORY_FAST"
+  assert-file-has-line "$TEST_INVOCATION_LOG" "template slow"
+  assert-file-has-line "$TEST_INVOCATION_LOG" "repository slow"
+
+  return 0
+}
+
+function test-test-continues-after-a-failed-leaf() {
+
+  # Arrange
+  prepare-test-target-fixture
+  export FAIL_TEST_SELECTION="$TEMPLATE_FAST"
+  # Act
+  run-make test
+  # Assert
+  assert-matches "$TEST_STATUS" "$FAILURE_STATUS_PATTERN" "$EXIT_STATUS_LABEL"
+  assert-file-has-line "$TEST_INVOCATION_LOG" "$REPOSITORY_FAST"
+
+  return 0
+}
+
+function test-quality-gate-target-publishes-a-pass() {
+
+  # Arrange
+  prepare-test-target-fixture
+  write-test-extension 'echo extension-ran'
+  export QUALITY_GATE_RESULT_FILE="$TEST_TMP/result"
+  # Act
+  run-make test-quality-gate
+  # Assert
+  assert-equal 0 "$TEST_STATUS" "$EXIT_STATUS_LABEL: $TEST_STDERR"
+  assert-equal pass "$(cat "$QUALITY_GATE_RESULT_FILE")" "aggregate verdict"
+  assert-contains "$TEST_STDOUT" "extension-ran"
+  assert-equal "$TEMPLATE_FAST"$'\n'"$REPOSITORY_FAST" "$(cat "$TEST_INVOCATION_LOG")" "each fast leaf runs once"
+
+  return 0
+}
+
+function test-quality-gate-target-publishes-a-prerequisite-only-outcome() {
+
+  # Arrange
+  prepare-test-target-fixture
+  export UNAVAILABLE_TEST_SELECTION="$TEMPLATE_FAST" QUALITY_GATE_RESULT_FILE="$TEST_TMP/result"
+  # Act
+  run-make test-quality-gate
+  # Assert
+  assert-matches "$TEST_STATUS" "$FAILURE_STATUS_PATTERN" "$EXIT_STATUS_LABEL"
+  assert-equal prerequisite "$(cat "$QUALITY_GATE_RESULT_FILE")" "aggregate verdict"
+  assert-contains "$TEST_STDOUT$TEST_STDERR" "PREREQUISITE:"
+  assert-file-has-line "$TEST_INVOCATION_LOG" "$REPOSITORY_FAST"
+
+  return 0
+}
+
+function test-quality-gate-target-fails-when-any-part-fails() {
+
+  # Arrange
+  prepare-test-target-fixture
+  write-test-extension 'exit 1'
+  export UNAVAILABLE_TEST_SELECTION="$TEMPLATE_FAST" QUALITY_GATE_RESULT_FILE="$TEST_TMP/result"
+  # Act and assert
+  run-make test-quality-gate
+  assert-matches "$TEST_STATUS" "$FAILURE_STATUS_PATTERN" "extension failure $EXIT_STATUS_LABEL"
+  assert-equal fail "$(cat "$QUALITY_GATE_RESULT_FILE")" "extension failure verdict"
+  assert-file-has-line "$TEST_INVOCATION_LOG" "$REPOSITORY_FAST"
+  rm "$TEST_TMP/tree/scripts/example-module/example-module.mk"
+  export FAIL_TEST_SELECTION="$REPOSITORY_FAST"
+  run-make test-quality-gate
+  assert-matches "$TEST_STATUS" "$FAILURE_STATUS_PATTERN" "leaf failure $EXIT_STATUS_LABEL"
+  assert-equal fail "$(cat "$QUALITY_GATE_RESULT_FILE")" "leaf failure verdict"
+
+  return 0
+}
+
+function test-quality-gate-target-runs-make-from-a-path-with-spaces() {
+
+  # Arrange
+  prepare-test-target-fixture
+  write-test-extension 'echo extension-ran'
+  mkdir -p "$TEST_TMP/make bin"
+  ln -s "$(command -v make)" "$TEST_TMP/make bin/make"
+  export QUALITY_GATE_RESULT_FILE="$TEST_TMP/result"
+  # Act
+  test-capture "$TEST_TMP/make bin/make" --no-print-directory -C "$TEST_TMP/tree" test-quality-gate
+  # Assert
+  assert-equal 0 "$TEST_STATUS" "$EXIT_STATUS_LABEL: $TEST_STDERR"
+  assert-equal pass "$(cat "$QUALITY_GATE_RESULT_FILE")" "aggregate verdict"
+  assert-contains "$TEST_STDOUT" "extension-ran"
+
+  return 0
+}
 
 function test-make-runs-without-modules() {
 
@@ -722,6 +914,49 @@ function test-make-keeps-the-service-directory-for-version-files() {
 
 # ==============================================================================
 # Helpers
+
+# Prepare the real Make entrypoint with a recording suite runner. A selection
+# named in FAIL_TEST_SELECTION fails. One named in UNAVAILABLE_TEST_SELECTION
+# reports a missing prerequisite, as the real runner does.
+function prepare-test-target-fixture() {
+
+  copy-core
+  mkdir -p "$TEST_TMP/tree/scripts/tests" "$TEST_TMP/tree/scripts/cicd"
+  cp "$TEST_REPO_ROOT/scripts/tests/tests.mk" "$TEST_REPO_ROOT/scripts/tests/run-gate-tests.sh" \
+    "$TEST_TMP/tree/scripts/tests/"
+  cp "$TEST_REPO_ROOT/scripts/cicd/github-actions.lib.sh" "$TEST_TMP/tree/scripts/cicd/"
+  export TEST_INVOCATION_LOG="$TEST_TMP/invocations"
+  : > "$TEST_INVOCATION_LOG"
+  # Shell expressions are written literally into the fixture.
+  # shellcheck disable=SC2016
+  printf '%s\n' \
+    '#!/usr/bin/env bash' \
+    'selection="${TEST_OWNER-unset} ${TEST_TIER-unset}"' \
+    'printf "%s\n" "$selection" >> "$TEST_INVOCATION_LOG"' \
+    'if [[ "$selection" == "${UNAVAILABLE_TEST_SELECTION:-}" ]]; then' \
+    '  if [[ -n "${QUALITY_GATE_RESULT_FILE:-}" ]]; then printf "prerequisite\n" > "$QUALITY_GATE_RESULT_FILE"; fi' \
+    '  echo "PREREQUISITE: fixture tool unavailable"' \
+    '  exit 77' \
+    'fi' \
+    'if [[ -n "${QUALITY_GATE_RESULT_FILE:-}" ]]; then printf "pass\n" > "$QUALITY_GATE_RESULT_FILE"; fi' \
+    'if [[ "$selection" == "${FAIL_TEST_SELECTION:-}" ]]; then exit 1; fi' \
+    > "$TEST_TMP/tree/scripts/tests/run-test-suites.sh"
+  chmod +x "$TEST_TMP/tree/scripts/tests/run-test-suites.sh"
+
+  return 0
+}
+
+# Attach a repository test target to the 'test' aggregate.
+# Arguments:
+#   $1=[recipe line]
+function write-test-extension() {
+
+  mkdir -p "$TEST_TMP/tree/scripts/example-module"
+  printf '%s\n' 'test: example-test' 'example-test:' $'\t'"$1" \
+    > "$TEST_TMP/tree/scripts/example-module/example-module.mk"
+
+  return 0
+}
 
 # Copy the core Makefiles into the scratch tree, without any local module.
 function copy-core() {

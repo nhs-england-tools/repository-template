@@ -21,15 +21,35 @@ readonly FAILING_SUITE_BODY='exit 1'
 readonly UNAVAILABLE_SUITE_BODY='exit 77'
 readonly PREREQUISITE_VERDICT='prerequisite'
 readonly EXIT_STATUS_LABEL='exit status'
+readonly MUST_NOT_RUN_OUTPUT='must-not-run'
+readonly MUST_NOT_RUN_SUITE_BODY="echo $MUST_NOT_RUN_OUTPUT"
 
 function main() {
 
   cd "$(git rev-parse --show-toplevel)"
 
   # The caller's options must not reach the script under test
-  unset -v GITHUB_ACTIONS
+  unset -v GITHUB_ACTIONS TEST_OWNER TEST_TIER
 
   test-run-suite \
+    test-runner-partitions-owners-and-tiers \
+    test-runner-rejects-invalid-inventories \
+    test-runner-intersects-owners-with-directory \
+    test-runner-rejects-unknown-selections \
+    test-runner-preserves-multiple-unusual-template-roots \
+    test-runner-validates-template-root-shape \
+    test-runner-rejects-invalid-manifest-structure \
+    test-runner-rejects-duplicate-yaml-keys \
+    test-runner-reports-missing-manifest-before-missing-tools \
+    test-runner-excludes-selection-variables-from-suites \
+    test-runner-reports-missing-owner-tools \
+    test-runner-rejects-failed-inventory-extraction \
+    test-runner-normalises-directory-selection \
+    test-runner-keeps-ownership-for-other-directory-casing \
+    test-runner-reuses-harness-in-repository-directories \
+    test-runner-rejects-overlapping-roots \
+    test-runner-reports-an-empty-tier \
+    test-runner-cleanup-failure-overrides-unavailable \
     test-runner-publishes-only-aggregate-prerequisite \
     test-runner-keeps-mixed-failures-genuine \
     test-runner-does-not-classify-log-markers \
@@ -67,10 +87,368 @@ function main() {
 
 # ==============================================================================
 
+function test-runner-partitions-owners-and-tiers() {
+
+  # Arrange
+  write-fixture scripts/example/tests/unit.test.sh 'echo template-fast'
+  write-fixture scripts/example/tests/integration.slow.test.sh 'echo template-slow'
+  write-fixture scripts/example-other/tests/unit.test.sh 'echo repository-fast'
+  write-fixture scripts/release/tests/package.slow.test.sh 'echo repository-slow'
+  write-template-manifest
+  # Act and assert
+  run-runner-in-tree TEST_OWNER=template TEST_TIER=fast
+  assert-equal 0 "$TEST_STATUS" "$EXIT_STATUS_LABEL: $TEST_STDERR"
+  assert-contains "$TEST_STDOUT" "template-fast"
+  assert-not-contains "$TEST_STDOUT" "repository-fast"
+  assert-not-contains "$TEST_STDOUT" "template-slow"
+  assert-contains "$TEST_STDOUT" "Other tier:"
+  run-runner-in-tree TEST_OWNER=repository TEST_TIER=slow
+  assert-equal 0 "$TEST_STATUS" "$EXIT_STATUS_LABEL: $TEST_STDERR"
+  assert-contains "$TEST_STDOUT" "repository-slow"
+  assert-not-contains "$TEST_STDOUT" "template-slow"
+  assert-not-contains "$TEST_STDOUT" "repository-fast"
+  run-runner-in-tree TEST_OWNER=all TEST_TIER=all
+  assert-equal 0 "$TEST_STATUS" "$EXIT_STATUS_LABEL"
+  assert-contains "$TEST_STDOUT" "Suites: 4, Passed: 4, Failed: 0"
+
+  return 0
+}
+
+function test-runner-rejects-invalid-inventories() {
+
+  # Arrange
+  write-fixture scripts/example/tests/unit.test.sh "$MUST_NOT_RUN_SUITE_BODY"
+  write-fixture scripts/example/tests/integration.slow.test.sh "$MUST_NOT_RUN_SUITE_BODY"
+  write-template-manifest
+  write-fixture scripts/example/tests/unlisted.test.sh "$MUST_NOT_RUN_SUITE_BODY"
+  # Act
+  run-runner-in-tree TEST_OWNER=template
+  # Assert
+  assert-equal 1 "$TEST_STATUS" "$EXIT_STATUS_LABEL"
+  assert-contains "$TEST_STDERR" "scripts/example/tests/unlisted.test.sh"
+  assert-not-contains "$TEST_STDOUT" "$MUST_NOT_RUN_OUTPUT"
+  rm "$TEST_TMP/tree/scripts/example/tests/unlisted.test.sh"
+  rm "$TEST_TMP/tree/scripts/config/template-tests.yaml"
+  run-runner-in-tree TEST_OWNER=repository
+  assert-equal 1 "$TEST_STATUS" "$EXIT_STATUS_LABEL"
+  assert-contains "$TEST_STDERR" "template-tests.yaml"
+
+  return 0
+}
+
+function test-runner-intersects-owners-with-directory() {
+
+  # Arrange
+  write-fixture scripts/example/tests/unit.test.sh 'echo template-fast'
+  write-fixture scripts/example/tests/integration.slow.test.sh 'echo template-slow'
+  write-fixture scripts/release/tests/unit.test.sh 'echo repository-fast'
+  write-template-manifest
+  # Act
+  run-runner-in-tree TEST_OWNER=repository dir=scripts/example
+  # Assert
+  assert-equal 0 "$TEST_STATUS" "$EXIT_STATUS_LABEL: $TEST_STDERR"
+  assert-contains "$TEST_STDOUT" "No repository Bash suites found"
+  assert-not-contains "$TEST_STDOUT" "repository-fast"
+  assert-not-contains "$TEST_STDOUT" "template-fast"
+
+  return 0
+}
+
+function test-runner-rejects-unknown-selections() {
+
+  # Arrange
+  write-fixture scripts/example/tests/unit.test.sh "$PASSING_SUITE_BODY"
+  # Act and assert
+  run-runner-in-tree TEST_OWNER=unknown
+  assert-equal 1 "$TEST_STATUS" "$EXIT_STATUS_LABEL"
+  assert-contains "$TEST_STDERR" "TEST_OWNER"
+  run-runner-in-tree TEST_TIER=unknown
+  assert-equal 1 "$TEST_STATUS" "$EXIT_STATUS_LABEL"
+  assert-contains "$TEST_STDERR" "TEST_TIER"
+
+  return 0
+}
+
+function test-runner-preserves-multiple-unusual-template-roots() {
+
+  # Arrange
+  local root=$'scripts/odd\nroot' suite
+  suite="$root/tests/odd.test.sh"
+  write-fixture scripts/example/tests/unit.test.sh 'echo first-root-ran'
+  write-fixture "$suite" 'echo second-root-ran'
+  write-fixture scripts/example-other/tests/unit.test.sh 'echo repository-ran'
+  mkdir -p "$TEST_TMP/tree/scripts/config"
+  jq -n --arg root "$root" --arg suite "$suite" \
+    '{roots:[{path:"scripts/example",suites:["scripts/example/tests/unit.test.sh"]},{path:$root,suites:[$suite]}]}' \
+    > "$TEST_TMP/tree/scripts/config/template-tests.yaml"
+  # Act
+  run-runner-in-tree TEST_OWNER=template
+  # Assert
+  assert-equal 0 "$TEST_STATUS" "$EXIT_STATUS_LABEL: $TEST_STDERR"
+  assert-contains "$TEST_STDOUT" "first-root-ran"
+  assert-contains "$TEST_STDOUT" "second-root-ran"
+  assert-not-contains "$TEST_STDOUT" "repository-ran"
+
+  return 0
+}
+
+function test-runner-validates-template-root-shape() {
+
+  # Arrange
+  write-fixture scripts/example/tests/unit.test.sh "$MUST_NOT_RUN_SUITE_BODY"
+  write-fixture scripts/example/tests/integration.slow.test.sh "$MUST_NOT_RUN_SUITE_BODY"
+  write-template-manifest
+  ln -s example "$TEST_TMP/tree/scripts/link"
+  jq -n '{roots:[{path:"scripts/link",suites:["scripts/link/tests/unit.test.sh"]}]}' \
+    > "$TEST_TMP/tree/scripts/config/template-tests.yaml"
+  # Act
+  run-runner-in-tree TEST_OWNER=template
+  # Assert
+  assert-equal 1 "$TEST_STATUS" "$EXIT_STATUS_LABEL"
+  assert-contains "$TEST_STDERR" "scripts/link"
+  assert-not-contains "$TEST_STDOUT" "$MUST_NOT_RUN_OUTPUT"
+
+  return 0
+}
+
+function test-runner-rejects-invalid-manifest-structure() {
+
+  # Arrange
+  write-fixture scripts/example/tests/unit.test.sh "$MUST_NOT_RUN_SUITE_BODY"
+  mkdir -p "$TEST_TMP/tree/scripts/config"
+  printf '%s\n' '{"roots":[{"path":"scripts/example","suites":["scripts/example/tests/unit.test.sh","scripts/example/tests/unit.test.sh"]}]}' \
+    > "$TEST_TMP/tree/scripts/config/template-tests.yaml"
+  # Act
+  run-runner-in-tree TEST_OWNER=template
+  # Assert
+  assert-equal 1 "$TEST_STATUS" "$EXIT_STATUS_LABEL"
+  assert-contains "$TEST_STDERR" "Invalid template inventory"
+  assert-not-contains "$TEST_STDOUT" "$MUST_NOT_RUN_OUTPUT"
+
+  return 0
+}
+
+function test-runner-rejects-duplicate-yaml-keys() {
+
+  # Arrange
+  write-fixture scripts/example/tests/unit.test.sh "$MUST_NOT_RUN_SUITE_BODY"
+  write-fixture scripts/release/tests/unit.test.sh "$MUST_NOT_RUN_SUITE_BODY"
+  mkdir -p "$TEST_TMP/tree/scripts/config"
+  printf '%s\n' \
+    'roots:' '  - path: scripts/example' \
+    '    suites: [scripts/example/tests/unit.test.sh]' \
+    'roots:' '  - path: scripts/release' \
+    '    suites: [scripts/release/tests/unit.test.sh]' \
+    > "$TEST_TMP/tree/scripts/config/template-tests.yaml"
+  # Act
+  run-runner-in-tree TEST_OWNER=template
+  # Assert
+  assert-equal 1 "$TEST_STATUS" "$EXIT_STATUS_LABEL"
+  assert-contains "$TEST_STDERR" "Invalid template inventory"
+  assert-not-contains "$TEST_STDOUT" "$MUST_NOT_RUN_OUTPUT"
+  printf '%s\n' 'roots:' '  - path: scripts/example' \
+    '    path: scripts/release' \
+    '    suites: [scripts/release/tests/unit.test.sh]' \
+    > "$TEST_TMP/tree/scripts/config/template-tests.yaml"
+  run-runner-in-tree TEST_OWNER=template
+  assert-equal 1 "$TEST_STATUS" "$EXIT_STATUS_LABEL"
+
+  return 0
+}
+
+function test-runner-reports-missing-manifest-before-missing-tools() {
+
+  # Arrange
+  write-fixture scripts/example/tests/unit.test.sh "$PASSING_SUITE_BODY"
+  test-isolate-path
+  # Act
+  run-runner-in-tree TEST_OWNER=template
+  # Assert
+  assert-equal 1 "$TEST_STATUS" "$EXIT_STATUS_LABEL"
+  assert-contains "$TEST_STDERR" "template-tests.yaml"
+
+  return 0
+}
+
+function test-runner-excludes-selection-variables-from-suites() {
+
+  # Arrange
+  write-fixture scripts/example/tests/unit.test.sh 'echo "${TEST_OWNER-unset} ${TEST_TIER-unset}"'
+  write-fixture scripts/example/tests/integration.slow.test.sh "$PASSING_SUITE_BODY"
+  write-template-manifest
+  # Act
+  run-runner-in-tree TEST_OWNER=template TEST_TIER=fast
+  # Assert
+  assert-equal 0 "$TEST_STATUS" "$EXIT_STATUS_LABEL: $TEST_STDERR"
+  assert-contains "$TEST_STDOUT" "unset unset"
+
+  return 0
+}
+
+function test-runner-reports-missing-owner-tools() {
+
+  # Arrange
+  write-fixture scripts/example/tests/unit.test.sh 'echo direct-ran'
+  write-fixture scripts/example/tests/integration.slow.test.sh "$PASSING_SUITE_BODY"
+  write-template-manifest
+  test-isolate-path
+  export QUALITY_GATE_RESULT_FILE="$TEST_TMP/result"
+  # Act and assert
+  run-runner-in-tree TEST_OWNER=template
+  assert-equal 77 "$TEST_STATUS" "$EXIT_STATUS_LABEL"
+  assert-equal prerequisite "$(cat "$QUALITY_GATE_RESULT_FILE")" "verdict"
+  assert-contains "$TEST_STDERR" "PREREQUISITE:"
+  assert-contains "$TEST_STDERR" "yq"
+  run-runner-in-tree
+  assert-equal 0 "$TEST_STATUS" "$EXIT_STATUS_LABEL"
+  assert-contains "$TEST_STDOUT" "direct-ran"
+
+  return 0
+}
+
+function test-runner-rejects-failed-inventory-extraction() {
+
+  # Arrange
+  write-fixture scripts/example/tests/unit.test.sh "$MUST_NOT_RUN_SUITE_BODY"
+  write-fixture scripts/example/tests/integration.slow.test.sh "$MUST_NOT_RUN_SUITE_BODY"
+  write-template-manifest
+  test-isolate-path jq yq
+  export REAL_JQ="$TEST_TMP/.bin/jq"
+  test-stub jq 'if [[ "$1" == "-j" ]]; then exit 1; fi; exec "$REAL_JQ" "$@"'
+  # Act
+  run-runner-in-tree TEST_OWNER=template
+  # Assert
+  assert-equal 1 "$TEST_STATUS" "$EXIT_STATUS_LABEL"
+  assert-contains "$TEST_STDERR" "Invalid template inventory"
+  assert-not-contains "$TEST_STDOUT" "$MUST_NOT_RUN_OUTPUT"
+
+  return 0
+}
+
+function test-runner-normalises-directory-selection() {
+
+  # Arrange
+  write-fixture scripts/example/tests/unit.test.sh 'echo template-ran'
+  write-fixture scripts/example/tests/integration.slow.test.sh "$PASSING_SUITE_BODY"
+  write-fixture scripts/release/tests/unit.test.sh 'echo repository-ran'
+  write-template-manifest
+  # Act and assert
+  run-runner-in-tree TEST_OWNER=template TEST_TIER=fast dir=scripts/../scripts/example
+  assert-equal 0 "$TEST_STATUS" "$EXIT_STATUS_LABEL: $TEST_STDERR"
+  assert-contains "$TEST_STDOUT" "template-ran"
+  assert-not-contains "$TEST_STDOUT" "repository-ran"
+  run-runner-in-tree TEST_OWNER=template TEST_TIER=fast "dir=$TEST_TMP/tree/scripts/example"
+  assert-equal 0 "$TEST_STATUS" "$EXIT_STATUS_LABEL: $TEST_STDERR"
+  assert-contains "$TEST_STDOUT" "template-ran"
+  assert-not-contains "$TEST_STDOUT" "repository-ran"
+
+  return 0
+}
+
+function test-runner-keeps-ownership-for-other-directory-casing() {
+
+  # Arrange
+  write-fixture scripts/example/tests/unit.test.sh 'echo template-ran'
+  write-fixture scripts/example/tests/integration.slow.test.sh "$PASSING_SUITE_BODY"
+  write-template-manifest
+  # Only a case-insensitive file system, such as the macOS default, accepts
+  # another spelling of the directory
+  [[ -d "$TEST_TMP/tree/SCRIPTS/EXAMPLE" ]] || return 0
+  # Act and assert
+  run-runner-in-tree TEST_OWNER=repository TEST_TIER=fast dir=SCRIPTS/EXAMPLE
+  assert-equal 0 "$TEST_STATUS" "$EXIT_STATUS_LABEL: $TEST_STDERR"
+  assert-not-contains "$TEST_STDOUT" "template-ran"
+  assert-contains "$TEST_STDOUT" "No repository Bash suites found"
+  run-runner-in-tree TEST_OWNER=template TEST_TIER=fast dir=SCRIPTS/EXAMPLE
+  assert-equal 0 "$TEST_STATUS" "$EXIT_STATUS_LABEL: $TEST_STDERR"
+  assert-contains "$TEST_STDOUT" "template-ran"
+
+  return 0
+}
+
+function test-runner-reuses-harness-in-repository-directories() {
+
+  # Arrange
+  write-fixture scripts/example/tests/unit.test.sh "$PASSING_SUITE_BODY"
+  write-fixture scripts/example/tests/integration.slow.test.sh "$PASSING_SUITE_BODY"
+  write-template-manifest
+  mkdir -p "$TEST_TMP/tree/scripts/tests" "$TEST_TMP/tree/scripts/cicd"
+  cp "$TEST_REPO_ROOT/scripts/tests/test.lib.sh" "$TEST_TMP/tree/scripts/tests/"
+  cp "$TEST_REPO_ROOT/scripts/cicd/github-actions.lib.sh" "$TEST_TMP/tree/scripts/cicd/"
+  write-fixture 'scripts/developer tools/tests/check.test.sh' \
+    'source "$(dirname "$0")/../../tests/test.lib.sh"
+function test-check() { echo harness-ran; return 0; }
+test-run-suite test-check'
+  write-fixture $'scripts/release/tests/-odd\nname.test.sh' 'echo release-ran'
+  # Act
+  run-runner-in-tree TEST_OWNER=repository
+  # Assert
+  assert-equal 0 "$TEST_STATUS" "$EXIT_STATUS_LABEL: $TEST_STDERR"
+  assert-contains "$TEST_STDOUT" "test-check PASS"
+  assert-contains "$TEST_STDOUT" "release-ran"
+  assert-not-contains "$TEST_STDOUT" "scripts/example/tests/unit.test.sh"
+
+  return 0
+}
+
+function test-runner-rejects-overlapping-roots() {
+
+  # Arrange
+  write-fixture scripts/example/tests/unit.test.sh "$MUST_NOT_RUN_SUITE_BODY"
+  mkdir -p "$TEST_TMP/tree/scripts/config"
+  printf '%s\n' \
+    '{"roots":[{"path":"scripts/example","suites":["scripts/example/tests/unit.test.sh"]},{"path":"scripts/example/tests","suites":[]}]}' \
+    > "$TEST_TMP/tree/scripts/config/template-tests.yaml"
+  # Act
+  run-runner-in-tree TEST_OWNER=template
+  # Assert
+  assert-equal 1 "$TEST_STATUS" "$EXIT_STATUS_LABEL"
+  assert-contains "$TEST_STDERR" "Overlapping template roots"
+  assert-not-contains "$TEST_STDOUT" "$MUST_NOT_RUN_OUTPUT"
+
+  return 0
+}
+
+function test-runner-reports-an-empty-tier() {
+
+  # Arrange
+  write-fixture scripts/example/tests/unit.test.sh "$PASSING_SUITE_BODY"
+  write-fixture scripts/example/tests/integration.slow.test.sh "$PASSING_SUITE_BODY"
+  write-template-manifest
+  write-fixture scripts/release/tests/only.slow.test.sh "$MUST_NOT_RUN_SUITE_BODY"
+  # Act
+  run-runner-in-tree TEST_OWNER=repository TEST_TIER=fast
+  # Assert
+  assert-equal 0 "$TEST_STATUS" "$EXIT_STATUS_LABEL"
+  assert-contains "$TEST_STDOUT" "Other tier: 1 suite(s)"
+  assert-contains "$TEST_STDOUT" "Suites: 0, Passed: 0, Failed: 0"
+  assert-not-contains "$TEST_STDOUT" "$MUST_NOT_RUN_OUTPUT"
+
+  return 0
+}
+
+function test-runner-cleanup-failure-overrides-unavailable() {
+
+  # Arrange
+  write-fixture scripts/example/tests/unit.test.sh "$UNAVAILABLE_SUITE_BODY"
+  export QUALITY_GATE_RESULT_FILE="$TEST_TMP/result" TMPDIR="$TEST_TMP"
+  export REAL_RM
+  REAL_RM="$(command -v rm)"
+  test-stub rm 'if [[ -f "${@: -1}/0.log" ]]; then exit 1; fi; exec "$REAL_RM" "$@"'
+  # Act
+  run-runner-in-tree
+  # Assert
+  assert-equal 1 "$TEST_STATUS" "$EXIT_STATUS_LABEL"
+  assert-equal fail "$(cat "$QUALITY_GATE_RESULT_FILE")" "cleanup failure verdict"
+  assert-contains "$TEST_STDERR" "Cleanup failed"
+
+  return 0
+}
+
 function test-runner-publishes-only-aggregate-prerequisite() {
 
   # Arrange
-  export QUALITY_GATE_RESULT_FILE="$TEST_TMP/result"
+  export QUALITY_GATE_RESULT_FILE="$TEST_TMP/result" TEST_TIER=fast
   write-fixture a.test.sh "echo 'PREREQUISITE: missing example-tool, verification unknown, run command -v example-tool'; $UNAVAILABLE_SUITE_BODY"
   write-fixture b.test.sh "$UNAVAILABLE_SUITE_BODY"
   write-fixture c.test.sh "$PASSING_SUITE_BODY"
@@ -85,7 +463,7 @@ function test-runner-publishes-only-aggregate-prerequisite() {
   assert-not-contains "$TEST_STDOUT" "FAILED:"
   assert-contains "$TEST_STDOUT" "Suites requiring attention:"
   local rerun
-  printf -v rerun 'dir=%q bash scripts/tests/run-test-suites.sh' "$TEST_TMP/tree"
+  printf -v rerun 'TEST_OWNER=all TEST_TIER=fast dir=%q bash scripts/tests/run-test-suites.sh' "$TEST_TMP/tree"
   assert-contains "$TEST_STDOUT" "$rerun"
   assert-contains "$TEST_STDOUT" $'\nPREREQUISITE: 2 suite(s)'
   assert-contains "$TEST_STDOUT" "example-tool"
@@ -211,7 +589,7 @@ function test-docker-suite-reports-missing-cli-as-prerequisite() {
   # Arrange
   test-isolate-path
   # Act
-  test-capture "$BASH" "$TEST_REPO_ROOT/scripts/docker/tests/docker.test.sh"
+  test-capture "$BASH" "$TEST_REPO_ROOT/scripts/docker/tests/docker.slow.test.sh"
   # Assert
   assert-equal 77 "$TEST_STATUS" "$EXIT_STATUS_LABEL"
   assert-contains "$TEST_STDERR" "PREREQUISITE:"
@@ -229,7 +607,7 @@ function test-docker-suite-reports-unreachable-daemon-as-prerequisite() {
   test-isolate-path
   test-stub docker "$FAILING_SUITE_BODY"
   # Act
-  test-capture "$BASH" "$TEST_REPO_ROOT/scripts/docker/tests/docker.test.sh"
+  test-capture "$BASH" "$TEST_REPO_ROOT/scripts/docker/tests/docker.slow.test.sh"
   # Assert
   assert-equal 77 "$TEST_STATUS" "$EXIT_STATUS_LABEL"
   assert-contains "$TEST_STDERR" "PREREQUISITE:"
@@ -253,7 +631,7 @@ rmi) exit 0 ;;
 esac
 echo build-fixture-failed >&2; '"$FAILING_SUITE_BODY"
   # Act
-  test-capture "$BASH" "$TEST_REPO_ROOT/scripts/docker/tests/docker.test.sh"
+  test-capture "$BASH" "$TEST_REPO_ROOT/scripts/docker/tests/docker.slow.test.sh"
   # Assert
   assert-equal 1 "$TEST_STATUS" "$EXIT_STATUS_LABEL"
   assert-contains "$TEST_STDERR" "ERROR: docker-build"
@@ -675,6 +1053,21 @@ function test-runner-does-not-pass-its-variables-to-suites() {
 # ==============================================================================
 # Helpers
 
+# Write the template inventory for the ownership fixture.
+function write-template-manifest() {
+
+  mkdir -p "$TEST_TMP/tree/scripts/config"
+  printf '%s\n' \
+    'roots:' \
+    '  - path: scripts/example' \
+    '    suites:' \
+    '      - scripts/example/tests/unit.test.sh' \
+    '      - scripts/example/tests/integration.slow.test.sh' \
+    > "$TEST_TMP/tree/scripts/config/template-tests.yaml"
+
+  return 0
+}
+
 # Exercise the real Docker teardown through the harness without a daemon.
 # Arguments:
 #   $1=[test outcome before cleanup]
@@ -683,7 +1076,7 @@ function run-docker-cleanup-probe() {
   local outcome="$1"
   test-capture "$BASH" -c '
 source "$1/scripts/tests/test.lib.sh"
-source <(sed -e '\''/^source "/d'\'' -e '\''/^is-arg-true "\${VERBOSE/,$d'\'' "$1/scripts/docker/tests/docker.test.sh")
+source <(sed -e '\''/^source "/d'\'' -e '\''/^is-arg-true "\${VERBOSE/,$d'\'' "$1/scripts/docker/tests/docker.slow.test.sh")
 function test-suite-setup() {
   local suffix
   suffix="$(basename "$SUITE_TMP" | tr "[:upper:]" "[:lower:]" | tr -cd a-z0-9)"

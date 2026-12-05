@@ -54,8 +54,9 @@ function quality-collect-git-files() {
 
   local -n result="$1" || return "$?"
   local check_mode="$2" deleted_name="${4:-}"
-  # shellcheck disable=SC2034
-  local file status list_file rc=0 base_ref fork_point
+  local file status list_file rc=0 fork_point
+  # shellcheck disable=SC2034 # Filled by quality-resolve-base by name.
+  local base_ref # NOSONAR
   local -a pathspec=()
   local -A seen=()
   if [[ -n "$deleted_name" ]]; then

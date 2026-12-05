@@ -22,6 +22,12 @@ source "$(dirname "${BASH_SOURCE[0]}")/quality-test.lib.sh"
 
 readonly EXIT_STATUS_LABEL='exit status'
 readonly SHELLCHECK_SOURCE_PATH=SCRIPTDIR
+readonly STDERR_LABEL='stderr'
+readonly SOURCE_LIBRARY_LINE='source ./library.sh'
+readonly UNTRACKED_LINE='# untracked'
+# A full-line comment one byte over the 80-byte limit
+OVERLONG_COMMENT="# $(printf 'a%.0s' {1..79})"
+readonly OVERLONG_COMMENT
 
 # Set up the suite fixtures and run every test.
 function main() {
@@ -112,7 +118,7 @@ function test-check-shell-lint-defaults-to-all-tracked-scripts() {
   printf 'generated/\n' > .gitignore
   mkdir -p generated scripts/new
   printf '# generated\n' > generated/ignored.sh
-  printf '# untracked\n' > scripts/new/untracked.sh
+  printf '%s\n' "$UNTRACKED_LINE" > scripts/new/untracked.sh
   # Act
   test-capture ./scripts/quality/check-shell-lint.sh
   # Assert
@@ -225,7 +231,7 @@ function test-check-shell-lint-scoped-mode-adds-callers-and-dependencies() {
   test-isolate-path
   test-stub shellcheck
   cd "$TEST_TMP/repo"
-  printf 'source ./library.sh\n' > scripts/helper.sh
+  printf '%s\n' "$SOURCE_LIBRARY_LINE" > scripts/helper.sh
   printf 'source ./helper.sh\n' > scripts/caller.sh
   printf 'source ./caller.sh\n' > scripts/outer.sh
   printf '# changed library\n' > scripts/library.sh
@@ -246,7 +252,7 @@ function test-check-shell-lint-scoped-mode-adds-only-relevant-context() {
   test-isolate-path
   test-stub shellcheck
   cd "$TEST_TMP/repo"
-  printf 'source ./library.sh\n' > scripts/caller.sh
+  printf '%s\n' "$SOURCE_LIBRARY_LINE" > scripts/caller.sh
   printf '# changed\n' > scripts/solo.sh
   # Act
   test-capture env check=working-tree-changes ./scripts/quality/check-shell-lint.sh
@@ -307,7 +313,7 @@ function test-check-shell-lint-scoped-mode-lints-every-script-when-mise-toml-cha
   test-isolate-path
   test-stub shellcheck
   cd "$TEST_TMP/repo"
-  printf '# %s\n' "$(printf 'a%.0s' {1..79})" > scripts/x.sh
+  printf '%s\n' "$OVERLONG_COMMENT" > scripts/x.sh
   git commit -q -am 'existing long comment'
   printf '# changed\n' >> mise.toml
   # Act
@@ -330,7 +336,7 @@ function test-check-shell-lint-scoped-mode-falls-back-over-context() {
   # shellcheck disable=SC2016
   test-stub shellcheck 'if [[ "${2:-}" == "-f" ]]; then exit 1; fi; echo "scoped fallback report"; exit 7'
   cd "$TEST_TMP/repo"
-  printf 'source ./library.sh\n' > scripts/caller.sh
+  printf '%s\n' "$SOURCE_LIBRARY_LINE" > scripts/caller.sh
   printf '# changed library\n' > scripts/library.sh
   # Act
   test-capture env check=working-tree-changes ./scripts/quality/check-shell-lint.sh
@@ -349,7 +355,7 @@ function test-check-shell-lint-scoped-mode-lints-callers-of-a-deleted-script() {
   test-isolate-path
   test-stub shellcheck
   cd "$TEST_TMP/repo"
-  printf 'source ./library.sh\n' > scripts/caller.sh
+  printf '%s\n' "$SOURCE_LIBRARY_LINE" > scripts/caller.sh
   git commit -q -am 'caller sources the library'
   git update-ref refs/remotes/origin/main HEAD
   git switch -q -c feature
@@ -372,7 +378,7 @@ function test-check-shell-lint-scoped-mode-lints-callers-of-a-renamed-script() {
   test-isolate-path
   test-stub shellcheck
   cd "$TEST_TMP/repo"
-  printf 'source ./library.sh\n' > scripts/caller.sh
+  printf '%s\n' "$SOURCE_LIBRARY_LINE" > scripts/caller.sh
   git commit -q -am 'caller sources the library'
   git mv scripts/library.sh scripts/renamed.sh
   # Act
@@ -393,7 +399,7 @@ function test-check-shell-lint-scoped-mode-skips-a-script-deleted-only-from-the-
   test-isolate-path
   test-stub shellcheck
   cd "$TEST_TMP/repo"
-  printf 'source ./library.sh\n' > scripts/caller.sh
+  printf '%s\n' "$SOURCE_LIBRARY_LINE" > scripts/caller.sh
   git commit -q -am 'caller sources the library'
   printf 'source ./solo.sh\n' > scripts/library.sh
   git rm -q --cached scripts/library.sh
@@ -416,7 +422,7 @@ function test-check-shell-lint-scoped-modes-skip-untracked-scripts() {
   test-stub shellcheck
   cd "$TEST_TMP/repo"
   git switch -q -c feature
-  printf '# untracked\n' > scripts/new.sh
+  printf '%s\n' "$UNTRACKED_LINE" > scripts/new.sh
   # Act
   for mode in staged-changes working-tree-changes branch; do
     test-capture env "check=$mode" ./scripts/quality/check-shell-lint.sh
@@ -431,15 +437,13 @@ function test-check-shell-lint-scoped-modes-skip-untracked-scripts() {
 function test-check-shell-lint-scoped-mode-checks-changed-make-comments() {
 
   # Arrange
-  local long_comment
-  long_comment="# $(printf 'a%.0s' {1..79})"
   quality-create-fixture-repo scripts/changed.mk scripts/unchanged.mk
   test-isolate-path
   test-stub shellcheck
   cd "$TEST_TMP/repo"
-  printf '%s\n' "$long_comment" > scripts/unchanged.mk
+  printf '%s\n' "$OVERLONG_COMMENT" > scripts/unchanged.mk
   git commit -q -am 'existing long comment'
-  printf '%s\n' "$long_comment" > scripts/changed.mk
+  printf '%s\n' "$OVERLONG_COMMENT" > scripts/changed.mk
   git add scripts/changed.mk
   # Act
   test-capture env check=staged-changes ./scripts/quality/check-shell-lint.sh
@@ -454,15 +458,13 @@ function test-check-shell-lint-scoped-mode-checks-changed-make-comments() {
 function test-check-shell-lint-scoped-mode-checks-only-changed-script-comments() {
 
   # Arrange
-  local long_comment
-  long_comment="# $(printf 'a%.0s' {1..79})"
   quality-create-fixture-repo scripts/library.sh scripts/caller.sh
   test-isolate-path
   test-stub shellcheck
   cd "$TEST_TMP/repo"
-  printf 'source ./library.sh\n%s\n' "$long_comment" > scripts/caller.sh
+  printf '%s\n%s\n' "$SOURCE_LIBRARY_LINE" "$OVERLONG_COMMENT" > scripts/caller.sh
   git commit -q -am 'existing long comment in the caller'
-  printf '%s\n' "$long_comment" > scripts/library.sh
+  printf '%s\n' "$OVERLONG_COMMENT" > scripts/library.sh
   # Act
   test-capture env check=working-tree-changes ./scripts/quality/check-shell-lint.sh
   # Assert
@@ -568,7 +570,7 @@ function test-check-shell-lint-all-skips-deleted-untracked-and-ignored-files() {
   rm a-deleted.sh zz-deleted.sh
   printf 'scripts/ignored.sh\n' > .gitignore
   printf '# ignored\n' > scripts/ignored.sh
-  printf '# untracked\n' > scripts/untracked.sh
+  printf '%s\n' "$UNTRACKED_LINE" > scripts/untracked.sh
   # Act
   test-capture env check=all ./scripts/quality/check-shell-lint.sh
   # Assert
@@ -636,7 +638,7 @@ function test-check-shell-lint-all-groups-scripts-with-the-tracked-files-they-na
   # shellcheck disable=SC2016
   printf 'source "$(dirname "$0")/base.sh"\n' > scripts/mid.sh
   printf 'source ./scripts/untracked.sh\n' > scripts/solo.sh
-  printf '# untracked\n' > scripts/untracked.sh
+  printf '%s\n' "$UNTRACKED_LINE" > scripts/untracked.sh
   # Act
   test-capture env check=all ./scripts/quality/check-shell-lint.sh
   # Assert
@@ -700,7 +702,7 @@ function test-check-shell-lint-all-hides-name-scan-errors() {
   # Assert
   chmod 644 scripts/locked.sh
   assert-equal 0 "$TEST_STATUS" "$EXIT_STATUS_LABEL"
-  assert-equal "" "$TEST_STDERR" "stderr"
+  assert-equal "" "$TEST_STDERR" "$STDERR_LABEL"
 
   return 0
 }
@@ -1020,7 +1022,7 @@ function test-check-shell-lint-all-keeps-the-shellcheck-status-with-a-long-comme
   test-isolate-path
   test-stub shellcheck 'exit 2'
   cd "$TEST_TMP/repo"
-  printf '# %s\n' "$(printf 'a%.0s' {1..79})" > scripts/x.sh
+  printf '%s\n' "$OVERLONG_COMMENT" > scripts/x.sh
   # Act
   test-capture env check=all ./scripts/quality/check-shell-lint.sh
   # Assert
@@ -1038,12 +1040,12 @@ function test-check-shell-lint-all-checks-comments-in-docker-mode() {
   test-stub shellcheck
   test-stub docker
   cd "$TEST_TMP/repo"
-  printf '# %s\n' "$(printf 'a%.0s' {1..79})" > scripts/x.sh
+  printf '%s\n' "$OVERLONG_COMMENT" > scripts/x.sh
   # Act
   test-capture env FORCE_USE_DOCKER=true check=all ./scripts/quality/check-shell-lint.sh
   # Assert
   assert-equal 1 "$TEST_STATUS" "$EXIT_STATUS_LABEL"
-  assert-equal "scripts/x.sh:1: comment is 81 characters, the limit is 80" "$TEST_STDERR" "stderr"
+  assert-equal "scripts/x.sh:1: comment is 81 characters, the limit is 80" "$TEST_STDERR" "$STDERR_LABEL"
   assert-stub-not-called shellcheck
 
   return 0
@@ -1056,12 +1058,12 @@ function test-check-shell-lint-all-reads-a-file-named-like-an-awk-assignment() {
   test-isolate-path
   test-stub shellcheck
   cd "$TEST_TMP/repo"
-  printf '# %s\n' "$(printf 'a%.0s' {1..79})" > "scripts/x=y.sh"
+  printf '%s\n' "$OVERLONG_COMMENT" > "scripts/x=y.sh"
   # Act
   test-capture env check=all ./scripts/quality/check-shell-lint.sh
   # Assert
   assert-equal 1 "$TEST_STATUS" "$EXIT_STATUS_LABEL"
-  assert-equal "scripts/x=y.sh:1: comment is 81 characters, the limit is 80" "$TEST_STDERR" "stderr"
+  assert-equal "scripts/x=y.sh:1: comment is 81 characters, the limit is 80" "$TEST_STDERR" "$STDERR_LABEL"
 
   return 0
 }
@@ -1074,13 +1076,13 @@ function test-check-shell-lint-all-skips-comments-of-paths-in-the-ignore-file() 
   test-stub shellcheck
   cd "$TEST_TMP/repo"
   mkdir -p scripts/config
-  printf '# %s\n' "$(printf 'a%.0s' {1..79})" > vendor/tool/y.sh
+  printf '%s\n' "$OVERLONG_COMMENT" > vendor/tool/y.sh
   printf '# Vendored scripts\r\n\r\nvendor/\r\n' > scripts/config/.commentlengthignore
   # Act
   test-capture env check=all ./scripts/quality/check-shell-lint.sh
   # Assert
   assert-equal 0 "$TEST_STATUS" "$EXIT_STATUS_LABEL"
-  assert-equal "" "$TEST_STDERR" "stderr"
+  assert-equal "" "$TEST_STDERR" "$STDERR_LABEL"
   assert-contains "$(test-stub-calls shellcheck)" "vendor/tool/y.sh" "ShellCheck still lints the ignored script"
 
   return 0
@@ -1094,7 +1096,7 @@ function test-check-shell-lint-ignore-file-uses-git-ignore-rules() {
   test-stub shellcheck
   cd "$TEST_TMP/repo"
   mkdir -p scripts/config
-  printf '# %s\n' "$(printf 'a%.0s' {1..79})" | tee vendor/a.sh vendor/b.sh > lib/vendor/c.sh
+  printf '%s\n' "$OVERLONG_COMMENT" | tee vendor/a.sh vendor/b.sh > lib/vendor/c.sh
   printf '/vendor/*.sh\n!vendor/b.sh\n' > scripts/config/.commentlengthignore
   # Act
   test-capture env check=all ./scripts/quality/check-shell-lint.sh
@@ -1117,13 +1119,13 @@ function test-check-shell-lint-scoped-mode-skips-comments-of-paths-in-the-ignore
   printf 'vendor/\nscripts/vendor.mk\n' > scripts/config/.commentlengthignore
   git add scripts/config/.commentlengthignore
   git commit -q -m 'ignore vendored files'
-  printf '# %s\n' "$(printf 'a%.0s' {1..79})" | tee vendor/tool/y.sh > scripts/vendor.mk
+  printf '%s\n' "$OVERLONG_COMMENT" | tee vendor/tool/y.sh > scripts/vendor.mk
   git add vendor/tool/y.sh scripts/vendor.mk
   # Act
   test-capture env check=staged-changes ./scripts/quality/check-shell-lint.sh
   # Assert
   assert-equal 0 "$TEST_STATUS" "$EXIT_STATUS_LABEL"
-  assert-equal "" "$TEST_STDERR" "stderr"
+  assert-equal "" "$TEST_STDERR" "$STDERR_LABEL"
   assert-contains "$(test-stub-calls shellcheck)" "vendor/tool/y.sh" "ShellCheck still lints the changed script"
 
   return 0
@@ -1138,7 +1140,7 @@ function test-check-shell-lint-scoped-mode-checks-every-comment-when-the-ignore-
   cd "$TEST_TMP/repo"
   mkdir -p scripts/config
   printf 'vendor/\nscripts/vendor.mk\n' > scripts/config/.commentlengthignore
-  printf '# %s\n' "$(printf 'a%.0s' {1..79})" | tee vendor/tool/y.sh > scripts/vendor.mk
+  printf '%s\n' "$OVERLONG_COMMENT" | tee vendor/tool/y.sh > scripts/vendor.mk
   git add -A
   git commit -q -m 'vendored files with long comments'
   printf 'vendor/\n' > scripts/config/.commentlengthignore

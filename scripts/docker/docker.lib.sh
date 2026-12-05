@@ -211,9 +211,9 @@ function _docker-compose-run() {
 #   $1=[directory]
 function _has-compose-file() {
 
-  local name
+  local dir="$1" name
   for name in compose.yaml compose.yml docker-compose.yaml docker-compose.yml; do
-    [[ -f "$1/$name" ]] && return 0
+    [[ -f "$dir/$name" ]] && return 0
   done
 
   return 1

@@ -388,6 +388,7 @@ function decide-stop() {
     during-turn)
       guard_note="The gate was paused during this turn, so the pause applies from the next prompt."
       ;;
+    *) ;;
   esac
   if [[ -n $baseline && -f $baseline ]]; then
     start="$(snapshot-head "$baseline")"
@@ -533,7 +534,7 @@ function finish-turn() {
 #   $1=[state directory] $2=[baseline of the turn, empty when unknown]
 function pause-state() {
 
-  local file="$1/paused" expiry
+  local file="$1/paused" baseline="$2" expiry
   if [[ ! -f $file ]]; then
     echo none
     return 0
@@ -549,7 +550,7 @@ function pause-state() {
     echo none
     return 0
   fi
-  if [[ -n $2 && -f $2 && $file -nt $2 ]]; then
+  if [[ -n $baseline && -f $baseline && $file -nt $baseline ]]; then
     echo during-turn
     return 0
   fi
@@ -565,11 +566,12 @@ function pause-state() {
 #     when unknown]
 function describe-source() {
 
-  if [[ -n $2 && $1 == "$2" ]]; then
-    echo "The hook used the gate list from commit ${1:0:7}, where the turn started."
-  elif [[ $1 != working-tree ]]; then
-    echo "The hook could not tell where the turn started, so it used the gate list from commit ${1:0:7}."
-  elif [[ -n $2 ]]; then
+  local source="$1" turn_start="$2"
+  if [[ -n $turn_start && $source == "$turn_start" ]]; then
+    echo "The hook used the gate list from commit ${source:0:7}, where the turn started."
+  elif [[ $source != working-tree ]]; then
+    echo "The hook could not tell where the turn started, so it used the gate list from commit ${source:0:7}."
+  elif [[ -n $turn_start ]]; then
     echo "No commit held the gate list when the turn started, so the hook used the working tree."
   else
     echo "No commit holds the gate list, so the hook used the working tree."
@@ -601,7 +603,7 @@ function note-hook() {
     print-diagnostic warning "Quality gate: cannot write $state_dir/last-hook.json. The event audit is incomplete, not evidence of a pass. Inspect that path and verify with 'make quality-gate'. $RECOVERY_SCOPE"
   fi
   if [[ -n $tmp ]]; then
-    rm -f "$tmp" || audit-error "$tmp" 'temporary event cleanup failed'
+    remove-files "$tmp" || audit-error "$tmp" 'temporary event cleanup failed'
   fi
   record-history "$state_dir" "$session" "$record" "$session_status"
 
@@ -866,9 +868,9 @@ function config-source() {
 #   $1=[a commit to read the files and rules from, or 'working-tree']
 function load-config() {
 
-  local scratch rc=0
+  local from="$1" scratch rc=0
   scratch="$(make-temp -d)" || return 2
-  read-config "$1" "$scratch" || rc=$?
+  read-config "$from" "$scratch" || rc=$?
   rm -rf "$scratch"
 
   return "$rc"
@@ -881,13 +883,14 @@ function load-config() {
 #   $2=[scratch directory]
 function read-config() {
 
-  local from="$1" names="$2/names" rules="$CONFIG_RULES" file doc out rc=0
+  local from="$1" scratch="$2"
+  local names="$scratch/names" rules="$CONFIG_RULES" file doc out rc=0 committed_rules=false
   local -a docs=() files=("$CONFIG_FILE")
   if [[ $from == working-tree && ! -f $CONFIG_FILE ]]; then
     print-diagnostic error "$CONFIG_FILE is missing. Gates were not run. Compare it with the repository template and report the missing configuration, then verify with 'make quality-gate-list' and 'make quality-gate'. $RECOVERY_SCOPE"
     return 2
   fi
-  if ! list-drop-ins "$from" > "$names"; then
+  if ! list-drop-ins "$from" "$scratch/tree" committed_rules > "$names"; then
     print-diagnostic error "cannot list the files in $CONFIG_DIR. Gates were not run. Inspect that path and verify with 'make quality-gate-list' and 'make quality-gate'. $RECOVERY_SCOPE"
     return 2
   fi
@@ -898,8 +901,8 @@ function read-config() {
     fi
     files+=("$file")
   done < "$names"
-  if [[ $from != working-tree ]] && git cat-file -e "$from:$CONFIG_RULES" 2> /dev/null; then
-    rules="$2/rules.jq"
+  if [[ $committed_rules == true ]]; then
+    rules="$scratch/rules.jq"
     git show "$from:$CONFIG_RULES" > "$rules" || {
       print-diagnostic error "cannot read $CONFIG_RULES from commit $from into $rules. Gates were not run. Inspect 'git show $from:$CONFIG_RULES' and verify with 'make quality-gate-list' and 'make quality-gate'. $RECOVERY_SCOPE"
       return 2
@@ -913,9 +916,9 @@ function read-config() {
     fi
     docs+=("$doc")
   done
-  out="$(printf '%s\n' "${docs[@]}" | jq -c -s -f "$rules" 2> "$2/errors")" || rc=$?
+  out="$(printf '%s\n' "${docs[@]}" | jq -c -s -f "$rules" 2> "$scratch/errors")" || rc=$?
   if [[ $rc -ne 0 ]]; then
-    out="$(< "$2/errors")"
+    out="$(< "$scratch/errors")"
     print-diagnostic error "gate configuration: ${out#jq: error (at *): }. Gates were not run. Inspect $CONFIG_FILE, $CONFIG_DIR and $rules, then verify with 'make quality-gate-list' and 'make quality-gate'. $RECOVERY_SCOPE"
     return 2
   fi
@@ -932,9 +935,10 @@ function read-config() {
 #   $1=[file name]
 function is-drop-in-name() {
 
+  local name="$1"
   (
     LC_ALL=C
-    [[ $1 =~ $DROP_IN_PATTERN ]]
+    [[ $name =~ $DROP_IN_PATTERN ]]
   ) || return 1
 
   return 0
@@ -942,25 +946,38 @@ function is-drop-in-name() {
 
 # Print the drop-in files, NUL-separated and in byte order of their names, the
 # same for a commit and the working tree. Only regular '*.yaml' and '*.yml'
-# files count, not dot files.
+# files count, not dot files. The same inventory checks for committed rules.
 # Arguments:
 #   $1=[a commit, or 'working-tree']
+#   $2=[scratch inventory file] $3=[committed-rules flag output variable]
+# shellcheck disable=SC2034
 function list-drop-ins() {
 
-  local entry path
-  if [[ $1 == working-tree ]]; then
+  local from="$1" inventory="$2" entry path
+  local -n has_rules="$3"
+  local -a drop_ins=()
+  has_rules=false
+  if [[ $from == working-tree ]]; then
     for path in "$CONFIG_DIR"/*.yaml "$CONFIG_DIR"/*.yml; do
       if [[ -f $path && ! -L $path ]]; then
-        printf '%s\0' "$path"
+        drop_ins+=("$path")
       fi
-    done | LC_ALL=C sort -z || return "$?"
+    done
   else
-    git ls-tree -z "$1" -- "$CONFIG_DIR/" | while IFS= read -r -d '' entry; do
+    git ls-tree -z "$from" -- "$CONFIG_DIR/" "$CONFIG_RULES" > "$inventory" || return "$?"
+    while IFS= read -r -d '' entry; do
       path="${entry#*$'\t'}"
-      if [[ ${entry%% *} =~ ^100(644|755)$ && ${path##*/} != .* && $path =~ \.ya?ml$ ]]; then
-        printf '%s\0' "$path"
+      if [[ $path == "$CONFIG_RULES" ]]; then
+        has_rules=true
+      elif [[ ${entry%% *} =~ ^100(644|755)$ && ${path##*/} != .* && $path =~ \.ya?ml$ ]]; then
+        drop_ins+=("$path")
       fi
-    done | LC_ALL=C sort -z || return "$?"
+    done < "$inventory"
+  fi
+  if [[ ${#drop_ins[@]} -gt 1 ]]; then
+    printf '%s\0' "${drop_ins[@]}" | LC_ALL=C sort -z || return "$?"
+  elif [[ ${#drop_ins[@]} -eq 1 ]]; then
+    printf '%s\0' "${drop_ins[0]}"
   fi
 
   return 0
@@ -995,6 +1012,23 @@ function make-temp() {
   return 0
 }
 
+# Remove files, starting 'rm' only when at least one of them, or a link with
+# its name, exists. 'rm -f' on absent files does nothing.
+# Arguments:
+#   $@=[files]
+function remove-files() {
+
+  local file
+  for file in "$@"; do
+    if [[ -e $file || -L $file ]]; then
+      rm -f -- "$@"
+      return "$?"
+    fi
+  done
+
+  return 0
+}
+
 # Write the paths that differ from HEAD, or are tracked in a repository with no
 # commit, and the untracked ones that Git does not ignore, NUL-separated and
 # sorted.
@@ -1003,7 +1037,7 @@ function make-temp() {
 #   $2=[commit at HEAD, 'none' before the first commit, looked up when empty]
 function collect-changed-paths() {
 
-  local out="$1" head="${2:-}" err="$1.err" rc=0
+  local out="$1" head="${2:-}" errors="" rc=0
   if [[ -z $head ]]; then
     head="$(git rev-parse --verify --quiet HEAD)" || head=none
   fi
@@ -1013,15 +1047,14 @@ function collect-changed-paths() {
     git ls-files -z --cached > "$out" || rc=$?
   fi
   # Git only warns about a directory it cannot read, which would hide its files
-  git ls-files -z --others --exclude-standard >> "$out" 2> "$err" || rc=$?
-  if [[ -s $err ]]; then
-    cat "$err" >&2
+  errors="$(git ls-files -z --others --exclude-standard 2>&1 >> "$out")" || rc=$?
+  if [[ -n $errors ]]; then
+    printf '%s\n' "$errors" >&2
     rc=1
   fi
   if [[ $rc -eq 0 ]]; then
     LC_ALL=C sort -z -u -o "$out" "$out" || rc=$?
   fi
-  rm -f "$err"
 
   return "$rc"
 }
@@ -1087,8 +1120,8 @@ function snapshot-tree() {
 #   $1=[snapshot file]
 function snapshot-head() {
 
-  local record=""
-  IFS= read -r -d '' record < "$1" || true
+  local snapshot_file="$1" record=""
+  IFS= read -r -d '' record < "$snapshot_file" || true
   if [[ ${record%%$'\t'*} == = ]]; then
     printf '%s\n' "${record#*$'\t'}"
   fi
@@ -1102,8 +1135,8 @@ function snapshot-head() {
 #   $1=[baseline file]
 function baseline-unreadable() {
 
-  local first="" second=""
-  { IFS= read -r -d '' first && IFS= read -r -d '' second; } < "$1" || true
+  local baseline="$1" first="" second=""
+  { IFS= read -r -d '' first && IFS= read -r -d '' second; } < "$baseline" || true
   if [[ -z $first || $second == $'!\tunreadable' ]]; then
     return 0
   fi
@@ -1117,9 +1150,9 @@ function baseline-unreadable() {
 #   $1=[path of the nested repository]
 function nested-snapshot-hash() {
 
-  local listing rc=0
+  local repository="$1" listing rc=0
   listing="$(make-temp)" || return "$?"
-  if ( cd "$1" && snapshot-tree "$listing" ); then
+  if ( cd "$repository" && snapshot-tree "$listing" ); then
     git hash-object --no-filters -- "$listing" || rc=$?
   else
     rc=1
@@ -1138,10 +1171,11 @@ function nested-snapshot-hash() {
 #   $3=[output file]
 function diff-snapshots() {
 
+  local first="$1" second="$2" output="$3"
   local -A before=() after=() seen=()
   local head_before="" head_after="" key tmp empty
-  read-snapshot "$1" before head_before
-  read-snapshot "$2" after head_after
+  read-snapshot "$first" before head_before
+  read-snapshot "$second" after head_after
   for key in "${!before[@]}"; do
     if [[ ${after["$key"]+set} != set || ${after["$key"]} != "${before["$key"]}" ]]; then
       seen["$key"]=1
@@ -1170,10 +1204,10 @@ function diff-snapshots() {
     done < "$tmp"
     rm -f "$tmp"
   fi
-  : > "$3"
+  : > "$output"
   if [[ ${#seen[@]} -gt 0 ]]; then
-    printf '%s\0' "${!seen[@]}" > "$3"
-    LC_ALL=C sort -z -o "$3" "$3"
+    printf '%s\0' "${!seen[@]}" > "$output"
+    LC_ALL=C sort -z -o "$output" "$output"
   fi
 
   return 0
@@ -1186,8 +1220,8 @@ function diff-snapshots() {
 #   $3=[name of the variable that receives the commit]
 function read-snapshot() {
 
+  local snapshot_file="$1" record
   local -n hashes="$2" head_ref="$3"
-  local record
   while IFS= read -r -d '' record; do
     if [[ ${record%%$'\t'*} == = ]]; then
       # shellcheck disable=SC2034
@@ -1195,7 +1229,7 @@ function read-snapshot() {
     else
       hashes["${record#*$'\t'}"]="${record%%$'\t'*}"
     fi
-  done < "$1"
+  done < "$snapshot_file"
 
   return 0
 }
@@ -1206,7 +1240,7 @@ function read-snapshot() {
 #   $1=[file of changed paths, NUL-separated]
 function changed-guarded-paths() {
 
-  local file pattern matched=""
+  local changes="$1" file pattern matched=""
   while IFS= read -r -d '' file; do
     for pattern in "${GUARDED_PATHS[@]}"; do
       # shellcheck disable=SC2053
@@ -1215,7 +1249,7 @@ function changed-guarded-paths() {
         break
       fi
     done
-  done < "$1"
+  done < "$changes"
   printf '%s\n' "$matched"
 
   return 0
@@ -1246,7 +1280,7 @@ function execute-gates() {
   RESULT_NAME=() RESULT_TARGET=() RESULT_MODE=() RESULT_STATE=() RESULT_RC=() RESULT_SECONDS=() RESULT_LOG=()
   while IFS=$'\x1f' read -r name target mode timeout patterns; do
     log="$logs/$name.log"
-    if ! rm -f "$logs/$name.result" "$log"; then
+    if ! remove-files "$logs/$name.result" "$log"; then
       print-diagnostic error "Quality gate: cannot remove stale results under $logs for make $target. Verification is unknown. Inspect that path and verify with 'make $target'. $RECOVERY_SCOPE"
       return 1
     fi
@@ -1293,7 +1327,7 @@ function execute-gates() {
     else
       outcome=fail
     fi
-    rm -f "$result" || {
+    remove-files "$result" || {
       print-diagnostic warning "Quality gate: cannot remove private result $result. Cleanup is incomplete. Inspect that path and verify with 'make $target'. $RECOVERY_SCOPE"
     }
     record-result "$name" "$target" "$mode" "$outcome" "$rc" "$seconds" "$log"
@@ -1325,17 +1359,18 @@ function record-result() {
 #     separator]
 function changes-match() {
 
+  local changes="$1" patterns="$2"
   (
     LC_ALL=C
     regexes=()
-    IFS=$'\x1e' read -r -a regexes <<< "$2"
+    IFS=$'\x1e' read -r -a regexes <<< "$patterns"
     while IFS= read -r -d '' file; do
       for regex in "${regexes[@]}"; do
         if [[ $file =~ $regex ]]; then
           exit 0
         fi
       done
-    done < "$1"
+    done < "$changes"
     exit 1
   ) || return 1
 
@@ -1392,13 +1427,14 @@ function run-with-limit() {
 #   $1=[process group identifier]
 function stop-group() {
 
+  local group="$1"
   # The group may already have exited
-  kill -TERM -- "-$1" 2> /dev/null || true
+  kill -TERM -- "-$group" 2> /dev/null || true
   for _ in 1 2 3 4 5; do
-    kill -0 -- "-$1" 2> /dev/null || break
+    kill -0 -- "-$group" 2> /dev/null || break
     sleep 0.2
   done
-  kill -KILL -- "-$1" 2> /dev/null || true
+  kill -KILL -- "-$group" 2> /dev/null || true
 
   return 0
 }
@@ -1410,10 +1446,11 @@ function stop-group() {
 # shellcheck disable=SC2329
 function stop-gate-and-exit() {
 
+  local status="$1"
   if [[ -n $RUNNING_GATE ]]; then
     stop-group "$RUNNING_GATE"
   fi
-  exit "$1"
+  exit "$status"
 }
 
 # ==============================================================================
@@ -1425,7 +1462,8 @@ function stop-gate-and-exit() {
 #   $1=[result index]
 function is-blocking() {
 
-  if [[ ${RESULT_MODE[$1]} == block && ${RESULT_STATE[$1]} =~ ^(fail|timeout)$ ]]; then
+  local index="$1"
+  if [[ ${RESULT_MODE[$index]} == block && ${RESULT_STATE[$index]} =~ ^(fail|timeout)$ ]]; then
     return 0
   fi
 
@@ -1517,6 +1555,7 @@ function summary-notes() {
         ;;
       incomplete) notes="${notes:+$notes. }${RESULT_NAME[$i]} did not finish within the time budget (${RESULT_SECONDS[$i]}s, exit status ${RESULT_RC[$i]}). Result unknown, not passed. Verify with 'make ${RESULT_TARGET[$i]}'. Full log: ${RESULT_LOG[$i]}" ;;
       not-run) notes="${notes:+$notes. }${RESULT_NAME[$i]} was not run, the time budget was used up. Result unknown, not passed. Verify with 'make ${RESULT_TARGET[$i]}'. No current log was produced. State: $STATE_DIR/last-run.json" ;;
+      *) ;;
     esac
   done
   printf '%s\n' "$notes"
@@ -1621,7 +1660,7 @@ function write-last-run() {
     print-diagnostic warning "Quality gate: cannot write $state_dir/last-run.json. Result history is unavailable, not evidence of a pass. Inspect that path and $state_dir/logs, then verify with 'make quality-gate'. $RECOVERY_SCOPE"
   fi
   if [[ -n $tmp ]]; then
-    rm -f "$tmp" || audit-error "$tmp" 'temporary run cleanup failed'
+    remove-files "$tmp" || audit-error "$tmp" 'temporary run cleanup failed'
   fi
 
   return 0
@@ -1650,7 +1689,8 @@ function emit-allow() {
 #   $2=[message for the user]
 function emit-block() {
 
-  jq -nc --arg reason "$1" --arg message "$2" \
+  local reason="$1" message="$2"
+  jq -nc --arg reason "$reason" --arg message "$message" \
     '{decision: "block", reason: $reason, systemMessage: $message, hookSpecificOutput: {hookEventName: "Stop", decision: "block", reason: $reason}}'
 
   return 0
@@ -1672,7 +1712,8 @@ function strip-ansi() {
 #   $1=[epoch seconds]
 function format-time() {
 
-  date -d "@$1" '+%H:%M %Z' 2> /dev/null || date -r "$1" '+%H:%M %Z'
+  local epoch="$1"
+  date -d "@$epoch" '+%H:%M %Z' 2> /dev/null || date -r "$epoch" '+%H:%M %Z'
 
   return 0
 }

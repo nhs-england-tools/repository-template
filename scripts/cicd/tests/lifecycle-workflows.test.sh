@@ -26,6 +26,7 @@ function main() {
     test-publish-workflow-runs-project-publish \
     test-deploy-workflow-runs-project-deploy \
     test-lifecycle-workflows-propagate-target-failures \
+    test-test-workflow-runs-type-checks-and-every-test-tier \
     test-publish-metadata-sets-a-unique-dated-version \
     test-publish-metadata-fails-without-a-version-file
 
@@ -81,6 +82,19 @@ stage-3-build.yaml artefact-1 build
 cicd-2-publish.yaml publish publish
 cicd-3-deploy.yaml deploy deploy
 CASES
+
+  return 0
+}
+
+function test-test-workflow-runs-type-checks-and-every-test-tier() {
+
+  # Act and assert
+  lifecycle-run stage-2-test.yaml test-unit test
+  assert-equal 0 "$TEST_STATUS" "test exit status: $TEST_STDERR"
+  assert-equal $'toolchain-verify-gnu\ntypecheck\ntest-all' "$(cat "$TEST_TMP/result")" "test stage targets"
+  lifecycle-run stage-2-test.yaml test-unit test test-all
+  assert-equal 2 "$TEST_STATUS" "test failure exit status: $TEST_STDERR"
+  assert-equal $'toolchain-verify-gnu\ntypecheck' "$(cat "$TEST_TMP/result")" "test-all did not complete"
 
   return 0
 }
@@ -155,8 +169,8 @@ function lifecycle-run() {
     "$TEST_REPO_ROOT/.github/workflows/$workflow")"
   mkdir -p "$TEST_TMP/project"
   printf '%s\n' \
-    '.PHONY: build publish deploy' \
-    'build publish deploy:' \
+    '.PHONY: build publish deploy toolchain-verify-gnu typecheck test-all' \
+    'build publish deploy toolchain-verify-gnu typecheck test-all:' \
     $'\t@test "$(FAIL_TARGET)" != "$@"' \
     $'\t@printf "%s\\n" "$@" >> "$(RESULT)"' \
     > "$TEST_TMP/project/Makefile"

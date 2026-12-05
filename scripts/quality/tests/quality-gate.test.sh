@@ -22,7 +22,7 @@ readonly EXIT_STATUS_LABEL='exit status'
 readonly SESSION=session-1
 readonly SCRIPT=./scripts/quality/quality-gate.sh
 readonly LINT_CALL='--no-print-directory lint'
-readonly TEST_CALL='--no-print-directory test'
+readonly TEST_CALL='--no-print-directory test-quality-gate'
 readonly FAILING_LINT='if [[ "${*: -1}" == lint ]]; then echo "lint finding on line 7"; exit 1; fi'
 readonly HISTORY_JSON_PATTERN='*.json'
 readonly ACTION_KEY=action
@@ -31,6 +31,13 @@ readonly FIRST_GATE_STATE_FILTER='.gates[0].state'
 readonly SECOND_GATE_STATE_FILTER='.gates[1].state'
 readonly LINT_LOG_FILENAME='lint.log'
 readonly PROMPT_MARKER='PROMPT-MARKER-4711'
+readonly HOOK_OUTPUT_LABEL='hook output'
+readonly MAKE_CALLS_LABEL='make calls'
+readonly REASON_FILTER='.reason'
+readonly SYSTEM_MESSAGE_FILTER='.systemMessage'
+readonly DECISION_KEY='"decision"'
+readonly BLOCK_DECISION='"decision":"block"'
+readonly THIRD_LINE='three'
 readonly SCRIPT_MAIN_STRIP_PATTERN=$'/^source ".*github-actions[.]lib[.]sh"$/d\n/^is-arg-true /,$d'
 # Time limits count whole seconds, so a limit of 2 gives the gate at least a
 # second to start its processes
@@ -70,6 +77,8 @@ function main() {
     test-quality-gate-does-not-reuse-a-producer-verdict \
     test-quality-gate-gives-scope-safe-recovery \
     test-quality-gate-consumes-real-runner-outcomes \
+    test-quality-gate-keeps-make-aggregate-failures \
+    test-quality-gate-reports-prerequisite-only-test-aggregates \
     test-quality-gate-blocks-on-a-mixed-producer-result \
     test-quality-gate-reports-block-state-errors \
     test-quality-gate-does-not-rerun-when-nothing-changed-since-a-block \
@@ -93,6 +102,8 @@ function main() {
     test-quality-gate-pauses-from-the-next-prompt-and-resumes \
     test-quality-gate-keeps-the-block-count-when-another-prompt-arrives-mid-turn \
     test-quality-gate-reads-drop-ins-in-byte-order \
+    test-quality-gate-skips-removing-absent-files \
+    test-quality-gate-batches-committed-config-inventory \
     test-quality-gate-sees-changes-inside-a-nested-repository \
     test-quality-gate-reruns-itself-with-a-newer-bash \
     test-quality-gate-ignores-warnings-while-reading-the-configuration \
@@ -217,10 +228,11 @@ function gate-build-repo() {
 #   $1=[path] $2=[content]
 function gate-commit-file() {
 
-  test-mkdir-parent "$1"
-  printf '%s\n' "$2" > "$1"
-  git add -- "$1"
-  git commit -q -m "update $1"
+  local path="$1" content="$2"
+  test-mkdir-parent "$path"
+  printf '%s\n' "$content" > "$path"
+  git add -- "$path"
+  git commit -q -m "update $path"
 
   return 0
 }
@@ -230,7 +242,38 @@ function gate-commit-file() {
 #   $1=[bash code, the target is "${*: -1}"]
 function gate-make() {
 
-  test-stub make "$1"
+  local body="$1"
+  test-stub make "$body"
+
+  return 0
+}
+
+# Create the scratch repository with the real test Makefiles and runners. The
+# template root holds one suite with an unavailable prerequisite, and the
+# repository holds one passing suite. Only the test gate runs the real make.
+function gate-create-test-aggregate() {
+
+  local real_make
+  real_make="$(command -v make)"
+  gate-create-repo
+  export REAL_MAKE="$real_make"
+  mkdir -p scripts/docker scripts/tests scripts/template/tests scripts/example/tests scripts/zz-example
+  cp "$TEST_REPO_ROOT/Makefile" .
+  cp "$TEST_REPO_ROOT/scripts/init.mk" scripts/
+  cp "$TEST_REPO_ROOT/scripts/docker/docker.lib.mk" scripts/docker/
+  cp "$TEST_REPO_ROOT/scripts/tests/tests.mk" "$TEST_REPO_ROOT/scripts/tests/run-test-suites.sh" \
+    "$TEST_REPO_ROOT/scripts/tests/run-gate-tests.sh" scripts/tests/
+  printf '%s\n' \
+    'roots:' \
+    '  - path: scripts/template' \
+    '    suites:' \
+    '      - scripts/template/tests/unavailable.test.sh' \
+    > scripts/config/template-tests.yaml
+  printf '%s\n' '#!/usr/bin/env bash' 'echo "PREREQUISITE: tool unavailable"' 'exit 77' \
+    > scripts/template/tests/unavailable.test.sh
+  printf '%s\n' '#!/usr/bin/env bash' 'exit 0' > scripts/example/tests/pass.test.sh
+  chmod +x scripts/template/tests/unavailable.test.sh scripts/example/tests/pass.test.sh
+  gate-make 'if [[ "${*: -1}" == test-quality-gate ]]; then exec "$REAL_MAKE" "$@"; fi'
 
   return 0
 }
@@ -240,7 +283,8 @@ function gate-make() {
 #   $1=[event JSON]
 function gate-send() {
 
-  "$SCRIPT" hook <<< "$1"
+  local event="$1"
+  "$SCRIPT" hook <<< "$event"
 
   return 0
 }
@@ -527,7 +571,7 @@ function test-quality-gate-audit-failure-preserves-decisions() {
   assert-contains "$TEST_STDERR" 'Inspect'
   gate-make "$FAILING_LINT"
   test-capture gate-send "$(gate-stop-json)"
-  assert-contains "$TEST_STDOUT" '"decision":"block"'
+  assert-contains "$TEST_STDOUT" "$BLOCK_DECISION"
   assert-contains "$TEST_STDERR" '.git/quality-gate/history'
   assert-equal blocked "$(jq -r "$ACTION_FILTER" .git/quality-gate/last-hook.json)" "latest survives history failure"
 
@@ -728,13 +772,13 @@ function test-quality-gate-keeps-atomic-run-on-encoding-failure() {
   test-stub jq 'if [[ $1 == -R ]]; then printf "partial"; echo "encoding denied" >&2; exit 1; fi; exec "$REAL_JQ" "$@"'
   # Act and assert
   test-capture gate-send "$(gate-stop-json)"
-  assert-not-contains "$TEST_STDOUT" '"decision":"block"'
+  assert-not-contains "$TEST_STDOUT" "$BLOCK_DECISION"
   assert-contains "$TEST_STDERR" 'cannot write'
   assert-contains "$TEST_STDERR" 'last-run.json'
   assert-files-identical "$TEST_TMP/previous-run.json" .git/quality-gate/last-run.json
   gate-make "$FAILING_LINT"
   test-capture gate-send "$(gate-stop-json)"
-  assert-contains "$TEST_STDOUT" '"decision":"block"'
+  assert-contains "$TEST_STDOUT" "$BLOCK_DECISION"
   assert-contains "$TEST_STDERR" 'cannot write'
   assert-files-identical "$TEST_TMP/previous-run.json" .git/quality-gate/last-run.json
 
@@ -762,7 +806,7 @@ function test-quality-gate-ignores-events-it-does-not-handle() {
   test-capture gate-send '{"hook_event_name":"SessionStart","session_id":"s"}'
   # Assert
   assert-equal 0 "$TEST_STATUS" "$EXIT_STATUS_LABEL"
-  assert-equal '{}' "$TEST_STDOUT" "hook output"
+  assert-equal '{}' "$TEST_STDOUT" "$HOOK_OUTPUT_LABEL"
   assert-stub-not-called make
 
   return 0
@@ -814,7 +858,7 @@ function test-quality-gate-skips-the-gates-when-the-turn-changed-nothing() {
   test-capture gate-send "$(gate-stop-json)"
   # Assert
   assert-equal 0 "$TEST_STATUS" "$EXIT_STATUS_LABEL"
-  assert-equal '{}' "$TEST_STDOUT" "hook output"
+  assert-equal '{}' "$TEST_STDOUT" "$HOOK_OUTPUT_LABEL"
   assert-stub-not-called make
   assert-contains "$(< .git/quality-gate/last-hook.json)" '"action":"unchanged"'
   gate-assert-selection-provenance valid unchanged none
@@ -832,9 +876,38 @@ function test-quality-gate-runs-the-gates-after-a-tracked-edit() {
   test-capture gate-send "$(gate-stop-json)"
   # Assert
   assert-equal 0 "$TEST_STATUS" "$EXIT_STATUS_LABEL"
-  assert-equal '{}' "$TEST_STDOUT" "hook output"
-  assert-equal "$LINT_CALL"$'\n'"$TEST_CALL" "$(gate-calls)" "make calls"
+  assert-equal '{}' "$TEST_STDOUT" "$HOOK_OUTPUT_LABEL"
+  assert-equal "$LINT_CALL"$'\n'"$TEST_CALL" "$(gate-calls)" "$MAKE_CALLS_LABEL"
   gate-assert-selection-provenance valid changed-files changed
+
+  return 0
+}
+
+function test-quality-gate-skips-removing-absent-files() {
+
+  # Arrange
+  gate-create-repo
+  gate-start-turn
+  printf 'two\n' >> README.md
+  local real_rm calls call reservations=0
+  real_rm="$(readlink -f "$(type -P rm)")"
+  export REAL_RM="$real_rm"
+  # shellcheck disable=SC2016
+  test-stub rm 'exec "$REAL_RM" "$@"'
+  # Act
+  test-capture gate-send "$(gate-stop-json)"
+  # Assert
+  assert-equal 0 "$TEST_STATUS" "$EXIT_STATUS_LABEL: $TEST_STDERR"
+  assert-equal "$LINT_CALL"$'\n'"$TEST_CALL" "$(gate-calls)" "$MAKE_CALLS_LABEL"
+  calls="$(test-stub-calls rm)"
+  while IFS= read -r call; do
+    [[ $call != *.result.* ]] || reservations=$((reservations + 1))
+  done <<< "$calls"
+  assert-equal 2 "$reservations" 'one result-path reservation per gate, no cleanup of unwritten results'
+  assert-not-contains "$calls" '/.last-hook.' 'moved event record'
+  assert-not-contains "$calls" '/.last-run.' 'moved run record'
+  assert-not-contains "$calls" '.log' 'gate logs absent before the run'
+  assert-not-contains "$calls" '.err' 'Git errors need no scratch file'
 
   return 0
 }
@@ -849,7 +922,7 @@ function test-quality-gate-runs-the-gates-after-a-staged-change() {
   # Act
   test-capture gate-send "$(gate-stop-json)"
   # Assert
-  assert-equal "$LINT_CALL"$'\n'"$TEST_CALL" "$(gate-calls)" "make calls"
+  assert-equal "$LINT_CALL"$'\n'"$TEST_CALL" "$(gate-calls)" "$MAKE_CALLS_LABEL"
 
   return 0
 }
@@ -863,7 +936,7 @@ function test-quality-gate-runs-the-gates-after-a-commit() {
   # Act
   test-capture gate-send "$(gate-stop-json)"
   # Assert
-  assert-equal "$LINT_CALL"$'\n'"$TEST_CALL" "$(gate-calls)" "make calls"
+  assert-equal "$LINT_CALL"$'\n'"$TEST_CALL" "$(gate-calls)" "$MAKE_CALLS_LABEL"
 
   return 0
 }
@@ -878,7 +951,7 @@ function test-quality-gate-runs-the-gates-after-an-untracked-file-changes-conten
   # Act
   test-capture gate-send "$(gate-stop-json)"
   # Assert
-  assert-equal "$LINT_CALL"$'\n'"$TEST_CALL" "$(gate-calls)" "make calls"
+  assert-equal "$LINT_CALL"$'\n'"$TEST_CALL" "$(gate-calls)" "$MAKE_CALLS_LABEL"
 
   return 0
 }
@@ -896,8 +969,8 @@ function test-quality-gate-runs-the-gates-with-untracked-links() {
   test-capture gate-send "$(gate-stop-json)"
   # Assert
   assert-equal 0 "$TEST_STATUS" "$EXIT_STATUS_LABEL"
-  assert-equal '{}' "$TEST_STDOUT" "hook output"
-  assert-equal "$LINT_CALL"$'\n'"$TEST_CALL" "$(gate-calls)" "make calls"
+  assert-equal '{}' "$TEST_STDOUT" "$HOOK_OUTPUT_LABEL"
+  assert-equal "$LINT_CALL"$'\n'"$TEST_CALL" "$(gate-calls)" "$MAKE_CALLS_LABEL"
 
   return 0
 }
@@ -914,7 +987,7 @@ function test-quality-gate-detects-a-changed-link-target() {
   # Act
   test-capture gate-send "$(gate-stop-json)"
   # Assert
-  assert-equal "$LINT_CALL"$'\n'"$TEST_CALL" "$(gate-calls)" "make calls"
+  assert-equal "$LINT_CALL"$'\n'"$TEST_CALL" "$(gate-calls)" "$MAKE_CALLS_LABEL"
 
   return 0
 }
@@ -929,7 +1002,7 @@ function test-quality-gate-detects-a-mode-change() {
   # Act
   test-capture gate-send "$(gate-stop-json)"
   # Assert
-  assert-equal "$LINT_CALL"$'\n'"$TEST_CALL" "$(gate-calls)" "make calls"
+  assert-equal "$LINT_CALL"$'\n'"$TEST_CALL" "$(gate-calls)" "$MAKE_CALLS_LABEL"
 
   return 0
 }
@@ -950,7 +1023,7 @@ function test-quality-gate-runs-every-gate-when-the-tree-cannot-be-read() {
   # Assert
   assert-equal 0 "$TEST_STATUS" "$EXIT_STATUS_LABEL"
   assert-contains "$TEST_STDOUT" "The working tree could not be read, so the hook ran every enabled gate."
-  assert-equal "$LINT_CALL"$'\n'"$TEST_CALL" "$(gate-calls)" "make calls"
+  assert-equal "$LINT_CALL"$'\n'"$TEST_CALL" "$(gate-calls)" "$MAKE_CALLS_LABEL"
   assert-equal snapshot-failed "$(jq -r '.selection_reason' .git/quality-gate/last-hook.json)" "current snapshot failure retained"
   assert-equal snapshot-failed "$(jq -r '.selection_reason' .git/quality-gate/last-run.json)" "run snapshot failure retained"
   assert-equal all "$(jq -r '.scope' .git/quality-gate/last-run.json)" "snapshot fallback scope"
@@ -977,7 +1050,7 @@ function test-quality-gate-runs-every-gate-when-the-tree-could-not-be-read-at-th
   test-capture gate-send "$(gate-stop-json)"
   # Assert
   assert-contains "$TEST_STDOUT" "The working tree could not be read at the start of the turn, so the hook ran every enabled gate."
-  assert-equal "$LINT_CALL"$'\n'"$TEST_CALL" "$(gate-calls)" "make calls"
+  assert-equal "$LINT_CALL"$'\n'"$TEST_CALL" "$(gate-calls)" "$MAKE_CALLS_LABEL"
 
   return 0
 }
@@ -999,7 +1072,7 @@ function test-quality-gate-runs-every-gate-when-a-directory-cannot-be-read() {
   chmod 700 secret
   # Assert
   assert-contains "$TEST_STDOUT" "The working tree could not be read, so the hook ran every enabled gate."
-  assert-equal "$LINT_CALL"$'\n'"$TEST_CALL" "$(gate-calls)" "make calls"
+  assert-equal "$LINT_CALL"$'\n'"$TEST_CALL" "$(gate-calls)" "$MAKE_CALLS_LABEL"
 
   return 0
 }
@@ -1014,11 +1087,11 @@ function test-quality-gate-sees-changes-inside-a-nested-repository() {
   git -C nested commit -q -m nested
   printf 'two\n' >> nested/file.txt
   gate-start-turn
-  printf 'three\n' >> nested/file.txt
+  printf '%s\n' "$THIRD_LINE" >> nested/file.txt
   # Act
   test-capture gate-send "$(gate-stop-json)"
   # Assert
-  assert-equal "$LINT_CALL"$'\n'"$TEST_CALL" "$(gate-calls)" "make calls"
+  assert-equal "$LINT_CALL"$'\n'"$TEST_CALL" "$(gate-calls)" "$MAKE_CALLS_LABEL"
   assert-file-not-exists nested/.git/quality-gate
 
   return 0
@@ -1035,7 +1108,7 @@ function test-quality-gate-works-when-the-temporary-directory-is-unusable() {
   # Act
   test-capture gate-send "$(gate-stop-json)"
   # Assert
-  assert-contains "$TEST_STDOUT" '"decision":"block"'
+  assert-contains "$TEST_STDOUT" "$BLOCK_DECISION"
   assert-equal "" "$(find .git/quality-gate -name 'tmp.*')" "temporary files left behind"
 
   return 0
@@ -1050,7 +1123,7 @@ function test-quality-gate-runs-every-gate-without-a-session-id() {
   # Assert
   assert-contains "$TEST_STDOUT" 'session identifier is missing'
   assert-contains "$TEST_STDOUT" 'conservative fallback, not proof of edits'
-  assert-equal "$LINT_CALL"$'\n'"$TEST_CALL" "$(gate-calls)" "make calls"
+  assert-equal "$LINT_CALL"$'\n'"$TEST_CALL" "$(gate-calls)" "$MAKE_CALLS_LABEL"
   gate-assert-selection-provenance missing missing-session-id all
 
   return 0
@@ -1089,7 +1162,7 @@ function test-quality-gate-keeps-a-baseline-per-session() {
   # Act
   test-capture gate-send "$(gate-stop-json session-a)"
   # Assert
-  assert-equal "$LINT_CALL"$'\n'"$TEST_CALL" "$(gate-calls)" "make calls"
+  assert-equal "$LINT_CALL"$'\n'"$TEST_CALL" "$(gate-calls)" "$MAKE_CALLS_LABEL"
 
   return 0
 }
@@ -1108,7 +1181,7 @@ function test-quality-gate-keeps-the-baseline-when-another-prompt-arrives-mid-tu
   # Act
   test-capture gate-send "$(gate-stop-json)"
   # Assert
-  assert-equal "$LINT_CALL"$'\n'"$TEST_CALL" "$(gate-calls)" "make calls"
+  assert-equal "$LINT_CALL"$'\n'"$TEST_CALL" "$(gate-calls)" "$MAKE_CALLS_LABEL"
   assert-contains "$(< .git/quality-gate/last-run.json)" '"event":"Stop"'
 
   return 0
@@ -1122,12 +1195,12 @@ function test-quality-gate-starts-a-new-turn-after-the-agent-finishes() {
   printf 'two\n' >> README.md
   test-capture gate-send "$(gate-stop-json)"
   assert-file-not-exists ".git/quality-gate/$SESSION.baseline"
-  printf 'three\n' >> README.md
+  printf '%s\n' "$THIRD_LINE" >> README.md
   gate-start-turn
   # Act
   test-capture gate-send "$(gate-stop-json)"
   # Assert
-  assert-equal '{}' "$TEST_STDOUT" "hook output"
+  assert-equal '{}' "$TEST_STDOUT" "$HOOK_OUTPUT_LABEL"
   assert-equal 2 "$(gate-calls | wc -l | tr -d ' ')" "make calls after both turns"
 
   return 0
@@ -1256,7 +1329,7 @@ function test-quality-gate-runs-every-gate-when-the-first-commit-is-made-during-
   # Assert
   assert-equal 0 "$TEST_STATUS" "$EXIT_STATUS_LABEL"
   assert-contains "$TEST_STDOUT" "This turn changed quality gate files (scripts/config/quality-gates.yaml). No commit held the gate list when the turn started, so the hook used the working tree. Review that change."
-  assert-equal "$LINT_CALL"$'\n'"$TEST_CALL" "$(gate-calls)" "make calls"
+  assert-equal "$LINT_CALL"$'\n'"$TEST_CALL" "$(gate-calls)" "$MAKE_CALLS_LABEL"
 
   return 0
 }
@@ -1291,7 +1364,7 @@ function test-quality-gate-does-not-match-paths-outside-the-globs() {
   # Act
   test-capture gate-send "$(gate-stop-json)"
   # Assert
-  assert-not-contains "$(gate-calls)" "check-schema" "make calls"
+  assert-not-contains "$(gate-calls)" "check-schema" "$MAKE_CALLS_LABEL"
   assert-contains "$(gate-calls)" "$LINT_CALL"
 
   return 0
@@ -1441,19 +1514,19 @@ function test-quality-gate-warnings-have-diagnostic-context() {
   # Assert
   assert-equal 0 "$TEST_STATUS" "$EXIT_STATUS_LABEL"
   assert-contains "$TEST_STDOUT" "lint did not pass (warning only)"
-  assert-not-contains "$TEST_STDOUT" '"decision"'
+  assert-not-contains "$TEST_STDOUT" "$DECISION_KEY"
   assert-contains "$TEST_STDOUT" "exit status 1"
   assert-contains "$TEST_STDOUT" "make lint"
   assert-contains "$TEST_STDOUT" "$LINT_LOG_FILENAME"
   # Arrange
   gate-start-turn
-  printf 'three\n' >> README.md
+  printf '%s\n' "$THIRD_LINE" >> README.md
   gate-make 'if [[ "${*: -1}" == lint ]]; then sleep 30; fi'
   # Act
   test-capture gate-send "$(gate-stop-json)"
   # Assert
   assert-equal 0 "$TEST_STATUS" "$EXIT_STATUS_LABEL"
-  assert-not-contains "$TEST_STDOUT" '"decision"'
+  assert-not-contains "$TEST_STDOUT" "$DECISION_KEY"
   assert-contains "$TEST_STDOUT" "timed out after"
   assert-contains "$TEST_STDOUT" "make lint"
   assert-contains "$TEST_STDOUT" "$LINT_LOG_FILENAME"
@@ -1469,13 +1542,13 @@ function test-quality-gate-consumes-real-runner-outcomes() {
   mkdir fixtures
   printf '#!/usr/bin/env bash\n[[ ! ${QUALITY_GATE_RESULT_FILE+x} ]] || exit 1\necho "    PREREQUISITE: tool unavailable"\nexit 77\n' > fixtures/setup.test.sh
   chmod +x fixtures/setup.test.sh
-  gate-make 'if [[ "${*: -1}" == test ]]; then exec env dir=fixtures "$REAL_SUITE_RUNNER"; fi'
+  gate-make 'if [[ "${*: -1}" == test-quality-gate ]]; then exec env dir=fixtures "$REAL_SUITE_RUNNER"; fi'
   gate-start-turn
   printf 'two\n' >> README.md
   # Act
   test-capture gate-send "$(gate-stop-json)"
   # Assert
-  assert-not-contains "$TEST_STDOUT" '"decision"'
+  assert-not-contains "$TEST_STDOUT" "$DECISION_KEY"
   assert-equal prerequisite "$(jq -r "$SECOND_GATE_STATE_FILTER" .git/quality-gate/last-run.json)" "real runner setup-only outcome"
   assert-contains "$TEST_STDOUT" "unknown, not passed"
   # Arrange
@@ -1485,9 +1558,51 @@ function test-quality-gate-consumes-real-runner-outcomes() {
   # Act
   test-capture gate-send "$(gate-stop-json)"
   # Assert
-  assert-contains "$TEST_STDOUT" '"decision":"block"'
+  assert-contains "$TEST_STDOUT" "$BLOCK_DECISION"
   assert-equal fail "$(jq -r "$SECOND_GATE_STATE_FILTER" .git/quality-gate/last-run.json)" "real runner mixed outcome"
   assert-contains "$TEST_STDOUT" "ASSERTION FAILED: real finding"
+
+  return 0
+}
+
+function test-quality-gate-keeps-make-aggregate-failures() {
+
+  # Arrange
+  gate-create-test-aggregate
+  printf '%s\n' \
+    'test: example-prerequisite example-failure' \
+    'example-prerequisite:' \
+    $'\tTEST_OWNER=template TEST_TIER=fast ./scripts/tests/run-test-suites.sh' \
+    'example-failure:' \
+    $'\texit 1' > scripts/zz-example/zz-example.mk
+  gate-start-turn
+  printf 'two\n' >> README.md
+  # Act
+  test-capture gate-send "$(gate-stop-json)"
+  # Assert
+  assert-contains "$TEST_STDOUT" "$BLOCK_DECISION"
+  assert-equal fail "$(jq -r "$SECOND_GATE_STATE_FILTER" .git/quality-gate/last-run.json)" "aggregate failure"
+  assert-contains "$TEST_STDOUT" "PREREQUISITE:"
+  assert-contains "$TEST_STDOUT" "example-failure"
+
+  return 0
+}
+
+function test-quality-gate-reports-prerequisite-only-test-aggregates() {
+
+  # Arrange
+  gate-create-test-aggregate
+  printf '%s\n' 'test: example-pass' 'example-pass:' $'\techo example-pass-ran' \
+    > scripts/zz-example/zz-example.mk
+  gate-start-turn
+  printf 'two\n' >> README.md
+  # Act
+  test-capture gate-send "$(gate-stop-json)"
+  # Assert
+  assert-not-contains "$TEST_STDOUT" "$DECISION_KEY"
+  assert-equal prerequisite "$(jq -r "$SECOND_GATE_STATE_FILTER" .git/quality-gate/last-run.json)" "aggregate setup-only outcome"
+  assert-contains "$TEST_STDOUT" "unknown, not passed"
+  assert-contains "$(cat .git/quality-gate/logs/*/test.log)" "example-pass-ran"
 
   return 0
 }
@@ -1496,13 +1611,13 @@ function test-quality-gate-blocks-on-a-mixed-producer-result() {
 
   # Arrange
   gate-create-repo
-  gate-make 'if [[ "${*: -1}" == test ]]; then printf fail > "${QUALITY_GATE_RESULT_FILE:-$TEST_TMP/unclaimed}"; echo "PREREQUISITE: unavailable tool"; echo "ASSERTION FAILED: finding"; exit 1; fi'
+  gate-make 'if [[ "${*: -1}" == test-quality-gate ]]; then printf fail > "${QUALITY_GATE_RESULT_FILE:-$TEST_TMP/unclaimed}"; echo "PREREQUISITE: unavailable tool"; echo "ASSERTION FAILED: finding"; exit 1; fi'
   gate-start-turn
   printf 'two\n' >> README.md
   # Act
   test-capture gate-send "$(gate-stop-json)"
   # Assert
-  assert-contains "$TEST_STDOUT" '"decision":"block"'
+  assert-contains "$TEST_STDOUT" "$BLOCK_DECISION"
   assert-equal fail "$(jq -r "$SECOND_GATE_STATE_FILTER" .git/quality-gate/last-run.json)" "explicit fail cannot be downgraded by marker"
 
   return 0
@@ -1519,16 +1634,16 @@ function test-quality-gate-reports-block-state-errors() {
   # Act
   test-capture gate-send "$(gate-stop-json)"
   # Assert
-  assert-contains "$TEST_STDOUT" '"decision":"block"'
+  assert-contains "$TEST_STDOUT" "$BLOCK_DECISION"
   assert-contains "$TEST_STDERR" "$SESSION.blocks"
   assert-contains "$TEST_STDERR" "continuation count is unknown"
   assert-contains "$TEST_STDERR" "make quality-gate"
   assert-contains "$TEST_STDERR" "Review-only tasks"
   # Act
-  printf 'three\n' >> README.md
+  printf '%s\n' "$THIRD_LINE" >> README.md
   test-capture gate-send "$(gate-stop-json "$SESSION" true)"
   # Assert
-  assert-not-contains "$TEST_STDOUT" '"decision"'
+  assert-not-contains "$TEST_STDOUT" "$DECISION_KEY"
   assert-contains "$TEST_STDOUT" "continuation count"
   assert-contains "$TEST_STDOUT" "not a pass"
   assert-equal "$LINT_CALL"$'\n'"$TEST_CALL" "$(gate-calls)" "an unknown count does not rerun the gates"
@@ -1545,12 +1660,12 @@ function test-quality-gate-does-not-rerun-when-nothing-changed-since-a-block() {
   gate-start-turn
   printf 'two\n' >> README.md
   test-capture gate-send "$(gate-stop-json)"
-  assert-contains "$TEST_STDOUT" '"decision":"block"'
+  assert-contains "$TEST_STDOUT" "$BLOCK_DECISION"
   # Act
   test-capture gate-send "$(gate-stop-json "$SESSION" true)"
   # Assert
   assert-equal 0 "$TEST_STATUS" "$EXIT_STATUS_LABEL"
-  assert-not-contains "$TEST_STDOUT" '"decision"'
+  assert-not-contains "$TEST_STDOUT" "$DECISION_KEY"
   assert-contains "$TEST_STDOUT" "nothing changed since"
   assert-contains "$TEST_STDOUT" "not a pass"
   assert-contains "$TEST_STDOUT" "last-run.json"
@@ -1592,11 +1707,11 @@ function test-quality-gate-still-blocks-when-a-later-gate-cannot-start() {
   test-capture gate-send "$(gate-stop-json)"
   # Assert
   assert-equal 0 "$TEST_STATUS" "$EXIT_STATUS_LABEL"
-  assert-contains "$TEST_STDOUT" '"decision":"block"'
-  reason="$(jq -r '.reason' <<< "$TEST_STDOUT")"
+  assert-contains "$TEST_STDOUT" "$BLOCK_DECISION"
+  reason="$(jq -r "$REASON_FILTER" <<< "$TEST_STDOUT")"
   assert-contains "$reason" "== lint (make lint) failed with exit status 1"
   assert-contains "$reason" "Verification is unknown"
-  assert-equal "$LINT_CALL" "$(gate-calls)" "make calls"
+  assert-equal "$LINT_CALL" "$(gate-calls)" "$MAKE_CALLS_LABEL"
   assert-equal fail "$(jq -r "$FIRST_GATE_STATE_FILTER" .git/quality-gate/last-run.json)" "recorded partial result"
 
   return 0
@@ -1644,7 +1759,7 @@ function test-quality-gate-reports-state-and-log-errors() {
   assert-contains "$TEST_STDOUT" "Verification is unknown"
   assert-contains "$TEST_STDOUT" "make quality-gate"
   assert-contains "$TEST_STDOUT" "logs/$SESSION"
-  assert-not-contains "$TEST_STDOUT" '"decision"'
+  assert-not-contains "$TEST_STDOUT" "$DECISION_KEY"
 
   return 0
 }
@@ -1663,13 +1778,13 @@ function test-quality-gate-blocks-with-valid-output-for-both-harnesses() {
   assert-equal 0 "$TEST_STATUS" "$EXIT_STATUS_LABEL"
   assert-equal 1 "$(jq -s 'length' <<< "$TEST_STDOUT")" "JSON documents on stdout"
   jq -e '.decision == "block" and .hookSpecificOutput.hookEventName == "Stop" and .hookSpecificOutput.decision == "block" and .hookSpecificOutput.reason == .reason' <<< "$TEST_STDOUT" > /dev/null
-  reason="$(jq -r '.reason' <<< "$TEST_STDOUT")"
+  reason="$(jq -r "$REASON_FILTER" <<< "$TEST_STDOUT")"
   assert-contains "$reason" "== lint (make lint) failed with exit status 1 =="
   assert-contains "$reason" "lint finding on line 7"
   assert-contains "$reason" "Rerun: make lint"
   assert-contains "$reason" "Full log: .git/quality-gate/logs/$SESSION/$LINT_LOG_FILENAME"
-  assert-contains "$(jq -r '.systemMessage' <<< "$TEST_STDOUT")" "Quality gate blocked the stop:"
-  assert-not-contains "$(jq -r '.systemMessage' <<< "$TEST_STDOUT")" "warning only"
+  assert-contains "$(jq -r "$SYSTEM_MESSAGE_FILTER" <<< "$TEST_STDOUT")" "Quality gate blocked the stop:"
+  assert-not-contains "$(jq -r "$SYSTEM_MESSAGE_FILTER" <<< "$TEST_STDOUT")" "warning only"
   assert-equal "$LINT_CALL"$'\n'"$TEST_CALL" "$(gate-calls)" "make calls, the gate after the failure still runs"
   gate-assert-selection-provenance valid changed-files changed
 
@@ -1684,9 +1799,9 @@ function test-quality-gate-keeps-the-block-count-when-another-prompt-arrives-mid
   gate-start-turn
   printf 'two\n' >> README.md
   test-capture gate-send "$(gate-stop-json)"
-  assert-contains "$TEST_STDOUT" '"decision":"block"'
+  assert-contains "$TEST_STDOUT" "$BLOCK_DECISION"
   gate-start-turn
-  printf 'three\n' >> README.md
+  printf '%s\n' "$THIRD_LINE" >> README.md
   # Act
   test-capture gate-send "$(gate-stop-json "$SESSION" true)"
   # Assert
@@ -1694,7 +1809,7 @@ function test-quality-gate-keeps-the-block-count-when-another-prompt-arrives-mid
   assert-contains "$TEST_STDOUT" "already blocked 1 time(s)"
   assert-contains "$TEST_STDOUT" "not a pass"
   assert-contains "$TEST_STDOUT" "last-run.json"
-  assert-not-contains "$TEST_STDOUT" '"decision"'
+  assert-not-contains "$TEST_STDOUT" "$DECISION_KEY"
   assert-equal 2 "$(gate-calls | wc -l | tr -d ' ')" "make calls, the gates ran only at the first stop"
 
   return 0
@@ -1708,12 +1823,12 @@ function test-quality-gate-blocks-again-after-a-cancelled-continuation() {
   gate-start-turn
   printf 'two\n' >> README.md
   test-capture gate-send "$(gate-stop-json)"
-  assert-contains "$TEST_STDOUT" '"decision":"block"'
+  assert-contains "$TEST_STDOUT" "$BLOCK_DECISION"
   gate-start-turn
   # Act
   test-capture gate-send "$(gate-stop-json)"
   # Assert
-  assert-contains "$TEST_STDOUT" '"decision":"block"'
+  assert-contains "$TEST_STDOUT" "$BLOCK_DECISION"
 
   return 0
 }
@@ -1742,20 +1857,20 @@ function test-quality-gate-honours-max-blocks-and-a-new-prompt-resets-it() {
   printf 'two\n' >> README.md
   # Act
   test-capture gate-send "$(gate-stop-json)"
-  assert-contains "$TEST_STDOUT" '"decision":"block"'
+  assert-contains "$TEST_STDOUT" "$BLOCK_DECISION"
   printf 'repair\n' >> README.md
   test-capture gate-send "$(gate-stop-json "$SESSION" true)"
-  assert-contains "$TEST_STDOUT" '"decision":"block"'
+  assert-contains "$TEST_STDOUT" "$BLOCK_DECISION"
   printf 'repair again\n' >> README.md
   test-capture gate-send "$(gate-stop-json "$SESSION" true)"
   # Assert
   assert-contains "$TEST_STDOUT" "already blocked 2 time(s)"
   # Act
   gate-start-turn
-  printf 'three\n' >> README.md
+  printf '%s\n' "$THIRD_LINE" >> README.md
   test-capture gate-send "$(gate-stop-json)"
   # Assert
-  assert-contains "$TEST_STDOUT" '"decision":"block"'
+  assert-contains "$TEST_STDOUT" "$BLOCK_DECISION"
 
   return 0
 }
@@ -1765,15 +1880,15 @@ function test-quality-gate-does-not-downgrade-legacy-docker-markers() {
   # Arrange
   local message
   gate-create-repo
-  gate-make 'if [[ "${*: -1}" == test ]]; then echo "ERROR: Docker test suite cannot run: docker is not running or is not reachable" >&2; echo "test-real-bug FAIL"; exit 1; fi'
+  gate-make 'if [[ "${*: -1}" == test-quality-gate ]]; then echo "ERROR: Docker test suite cannot run: docker is not running or is not reachable" >&2; echo "test-real-bug FAIL"; exit 1; fi'
   gate-start-turn
   printf 'two\n' >> README.md
   # Act
   test-capture gate-send "$(gate-stop-json)"
   # Assert
   assert-equal 0 "$TEST_STATUS" "$EXIT_STATUS_LABEL"
-  assert-contains "$TEST_STDOUT" '"decision":"block"'
-  message="$(jq -r '.reason' <<< "$TEST_STDOUT")"
+  assert-contains "$TEST_STDOUT" "$BLOCK_DECISION"
+  message="$(jq -r "$REASON_FILTER" <<< "$TEST_STDOUT")"
   assert-contains "$message" "make test"
   assert-file-exists ".git/quality-gate/$SESSION.baseline"
 
@@ -1790,8 +1905,8 @@ function test-quality-gate-reports-the-prerequisite-marker() {
   # Act
   test-capture gate-send "$(gate-stop-json)"
   # Assert
-  assert-not-contains "$TEST_STDOUT" '"decision"'
-  assert-contains "$(jq -r '.systemMessage' <<< "$TEST_STDOUT")" "lint could not run (node is unavailable), so its result is unknown"
+  assert-not-contains "$TEST_STDOUT" "$DECISION_KEY"
+  assert-contains "$(jq -r "$SYSTEM_MESSAGE_FILTER" <<< "$TEST_STDOUT")" "lint could not run (node is unavailable), so its result is unknown"
   assert-contains "$TEST_STDOUT" "make lint"
   assert-contains "$TEST_STDOUT" "$LINT_LOG_FILENAME"
   assert-not-contains "$TEST_STDOUT" "Fix that"
@@ -1810,11 +1925,11 @@ function test-quality-gate-tells-the-agent-about-a-gate-that-could-not-run() {
   # Act
   test-capture gate-send "$(gate-stop-json)"
   # Assert
-  reason="$(jq -r '.reason' <<< "$TEST_STDOUT")"
+  reason="$(jq -r "$REASON_FILTER" <<< "$TEST_STDOUT")"
   assert-contains "$reason" "== lint (make lint) failed with exit status 1 =="
   assert-contains "$reason" "test could not run (Docker unavailable), so its result is unknown"
-  assert-not-contains "$reason" "== test (make test)"
-  assert-contains "$(jq -r '.systemMessage' <<< "$TEST_STDOUT")" "test could not run (Docker unavailable)"
+  assert-not-contains "$reason" "== test (make test-quality-gate)"
+  assert-contains "$(jq -r "$SYSTEM_MESSAGE_FILTER" <<< "$TEST_STDOUT")" "test could not run (Docker unavailable)"
 
   return 0
 }
@@ -1831,7 +1946,7 @@ function test-quality-gate-keeps-the-logs-of-each-session-apart() {
   # Act
   export LINT_OWNER=a
   test-capture gate-send "$(gate-stop-json session-a)"
-  reason="$(jq -r '.reason' <<< "$TEST_STDOUT")"
+  reason="$(jq -r "$REASON_FILTER" <<< "$TEST_STDOUT")"
   export LINT_OWNER=b
   test-capture gate-send "$(gate-stop-json session-b)"
   # Assert
@@ -1870,7 +1985,7 @@ function test-quality-gate-limits-the-size-of-the-report() {
   # Act
   test-capture gate-send "$(gate-stop-json)"
   # Assert
-  reason="$(jq -r '.reason' <<< "$TEST_STDOUT")"
+  reason="$(jq -r "$REASON_FILTER" <<< "$TEST_STDOUT")"
   assert-contains "$reason" "finding 3000 "
   assert-not-contains "$reason" "finding 2900 "
   [[ $(printf '%s' "$reason" | wc -c) -le 8000 ]] || { echo "ASSERTION FAILED: report exceeds 8000 bytes" >&2; return 1; }
@@ -1921,7 +2036,7 @@ function test-quality-gate-blocking-summary-keeps-mixed-context() {
   local field report
   gate-create-repo
   gate-commit-file scripts/config/quality-gates.d/mixed.yaml $'version: 1\ngates:\n  - {name: test, timeout: 1}\n  - {name: warning, target: warning, mode: warn}\n  - {name: setup, target: setup}'
-  gate-make 'case "${*: -1}" in test) sleep 30 ;; setup) printf prerequisite > "$QUALITY_GATE_RESULT_FILE"; echo "PREREQUISITE: missing tool"; exit 77 ;; *) exit 2 ;; esac'
+  gate-make 'case "${*: -1}" in test-quality-gate) sleep 30 ;; setup) printf prerequisite > "$QUALITY_GATE_RESULT_FILE"; echo "PREREQUISITE: missing tool"; exit 77 ;; *) exit 2 ;; esac'
   gate-start-turn
   printf 'two\n' >> README.md
   # Act
@@ -1932,7 +2047,7 @@ function test-quality-gate-blocking-summary-keeps-mixed-context() {
     assert-contains "$report" "lint"
     assert-contains "$report" "exit status 2"
     assert-contains "$report" "timed out after"
-    assert-contains "$report" "Rerun: make test"
+    assert-contains "$report" "Rerun: make test-quality-gate"
     assert-contains "$report" "test.log"
     assert-contains "$report" "warning only"
     assert-contains "$report" "missing tool"
@@ -1959,11 +2074,11 @@ function test-quality-gate-shares-the-report-size-between-failing-gates() {
   # Act
   test-capture gate-send "$(gate-stop-json)"
   # Assert
-  reason="$(jq -r '.reason' <<< "$TEST_STDOUT")"
+  reason="$(jq -r "$REASON_FILTER" <<< "$TEST_STDOUT")"
   assert-contains "$reason" "== lint (make lint) failed"
-  assert-contains "$reason" "== test (make test) failed"
+  assert-contains "$reason" "== test (make test-quality-gate) failed"
   assert-contains "$reason" "lint row 40 "
-  assert-contains "$reason" "test row 40 "
+  assert-contains "$reason" "test-quality-gate row 40 "
   assert-contains "$reason" $'\xc3\xa9'
   assert-not-contains "$reason" $'\xef\xbf\xbd'
   [[ $(printf '%s' "$reason" | wc -c) -le 8000 ]] || { echo "ASSERTION FAILED: report exceeds 8000 bytes" >&2; return 1; }
@@ -2029,7 +2144,7 @@ function test-quality-gate-ignores-gate-list-edits-made-during-the-turn() {
   # Act
   test-capture gate-send "$(gate-stop-json)"
   # Assert
-  assert-equal "$LINT_CALL"$'\n'"$TEST_CALL" "$(gate-calls)" "make calls"
+  assert-equal "$LINT_CALL"$'\n'"$TEST_CALL" "$(gate-calls)" "$MAKE_CALLS_LABEL"
   assert-contains "$TEST_STDOUT" "This turn changed quality gate files (scripts/config/quality-gates.yaml). The hook used the gate list from commit $(git rev-parse --short=7 HEAD), where the turn started. Review that change."
 
   return 0
@@ -2047,7 +2162,7 @@ function test-quality-gate-uses-the-gate-list-from-the-start-of-the-turn() {
   # Act
   test-capture gate-send "$(gate-stop-json)"
   # Assert
-  assert-equal "$LINT_CALL"$'\n'"$TEST_CALL" "$(gate-calls)" "make calls"
+  assert-equal "$LINT_CALL"$'\n'"$TEST_CALL" "$(gate-calls)" "$MAKE_CALLS_LABEL"
   assert-contains "$TEST_STDOUT" "(scripts/config/quality-gates.d/off.yaml). The hook used the gate list from commit $start"
 
   return 0
@@ -2063,7 +2178,7 @@ function test-quality-gate-reads-the-rules-from-the-start-of-the-turn() {
   # Act
   test-capture gate-send "$(gate-stop-json)"
   # Assert
-  assert-equal "$LINT_CALL"$'\n'"$TEST_CALL" "$(gate-calls)" "make calls"
+  assert-equal "$LINT_CALL"$'\n'"$TEST_CALL" "$(gate-calls)" "$MAKE_CALLS_LABEL"
   assert-contains "$TEST_STDOUT" "This turn changed quality gate files (scripts/quality/quality-gate.jq)."
 
   return 0
@@ -2080,7 +2195,7 @@ function test-quality-gate-says-when-no-commit-holds-the-gate-list() {
   # Act
   test-capture gate-send "$(gate-stop-json)"
   # Assert
-  assert-equal "$LINT_CALL"$'\n'"$TEST_CALL" "$(gate-calls)" "make calls"
+  assert-equal "$LINT_CALL"$'\n'"$TEST_CALL" "$(gate-calls)" "$MAKE_CALLS_LABEL"
   assert-contains "$TEST_STDOUT" "This turn changed quality gate files (scripts/config/quality-gates.yaml). No commit held the gate list when the turn started, so the hook used the working tree. Review that change."
 
   return 0
@@ -2102,7 +2217,7 @@ function test-quality-gate-uses-the-start-commit-when-the-tree-could-not-be-read
   # Act
   test-capture gate-send "$(gate-stop-json)"
   # Assert
-  assert-equal "$LINT_CALL"$'\n'"$TEST_CALL" "$(gate-calls)" "make calls"
+  assert-equal "$LINT_CALL"$'\n'"$TEST_CALL" "$(gate-calls)" "$MAKE_CALLS_LABEL"
   assert-contains "$TEST_STDOUT" "The working tree could not be read at the start of the turn, so the hook ran every enabled gate."
 
   return 0
@@ -2119,7 +2234,7 @@ function test-quality-gate-reads-an-empty-baseline-as-unreadable() {
   test-capture gate-send "$(gate-stop-json)"
   # Assert
   assert-contains "$TEST_STDOUT" "The working tree could not be read at the start of the turn, so the hook ran every enabled gate."
-  assert-equal "$LINT_CALL"$'\n'"$TEST_CALL" "$(gate-calls)" "make calls"
+  assert-equal "$LINT_CALL"$'\n'"$TEST_CALL" "$(gate-calls)" "$MAKE_CALLS_LABEL"
   gate-assert-selection-provenance valid unreadable-baseline all
 
   return 0
@@ -2133,10 +2248,39 @@ function test-quality-gate-names-the-gate-list-it-used-without-a-baseline() {
   # Act
   test-capture gate-send "$(gate-stop-json)"
   # Assert
-  assert-equal "$LINT_CALL" "$(gate-calls)" "make calls"
+  assert-equal "$LINT_CALL" "$(gate-calls)" "$MAKE_CALLS_LABEL"
   assert-contains "$TEST_STDOUT" 'The baseline file is absent at Stop.'
   assert-contains "$TEST_STDOUT" "The hook could not tell where the turn started, so it used the gate list from commit $(git rev-parse --short=7 HEAD)."
   gate-assert-selection-provenance valid missing-baseline all
+
+  return 0
+}
+
+function test-quality-gate-batches-committed-config-inventory() {
+
+  # Arrange
+  gate-create-repo
+  # shellcheck source=scripts/quality/quality-gate.sh
+  source <(sed "$SCRIPT_MAIN_STRIP_PATTERN" "$SCRIPT")
+  local real_git call inventories=0 probes=0
+  real_git="$(readlink -f "$(type -P git)")"
+  export REAL_GIT="$real_git"
+  test-stub git 'exec "$REAL_GIT" "$@"'
+  mkdir "$TEST_TMP/config"
+  # Act
+  test-capture read-config HEAD "$TEST_TMP/config"
+  # Assert
+  assert-equal 0 "$TEST_STATUS" "$EXIT_STATUS_LABEL: $TEST_STDERR"
+  assert-equal 1 "$(jq -r '.max_blocks' <<< "$TEST_STDOUT")" 'committed fixture configuration'
+  while IFS= read -r call; do
+    case $call in
+      ls-tree*) inventories=$((inventories + 1)) ;;
+      cat-file*) probes=$((probes + 1)) ;;
+      *) ;;
+    esac
+  done <<< "$(test-stub-calls git)"
+  assert-equal 1 "$inventories" 'one committed configuration inventory'
+  assert-equal 0 "$probes" 'inventory replaces separate rules-file probe'
 
   return 0
 }
@@ -2164,7 +2308,7 @@ function test-quality-gate-reads-drop-ins-in-byte-order() {
   printf 'two\n' >> README.md
   test-capture gate-send "$(gate-stop-json)"
   # Assert
-  assert-contains "$TEST_STDOUT" '"decision":"block"'
+  assert-contains "$TEST_STDOUT" "$BLOCK_DECISION"
 
   return 0
 }
@@ -2192,10 +2336,11 @@ function test-quality-gate-warns-about-an-invalid-committed-configuration() {
 #   $1=[YAML of the gate list] $2=[text the message contains]
 function gate-assert-invalid() {
 
-  printf '%b' "$1" > scripts/config/quality-gates.yaml
+  local gates="$1" message="$2"
+  printf '%b' "$gates" > scripts/config/quality-gates.yaml
   test-capture "$SCRIPT" list
-  assert-equal 2 "$TEST_STATUS" "$EXIT_STATUS_LABEL for: $1"
-  assert-contains "$TEST_STDERR" "$2"
+  assert-equal 2 "$TEST_STATUS" "$EXIT_STATUS_LABEL for: $gates"
+  assert-contains "$TEST_STDERR" "$message"
   assert-not-contains "$TEST_STDERR" "jq: error"
 
   return 0
@@ -2260,13 +2405,13 @@ function test-quality-gate-accepts-whole-numbers-written-as-decimals() {
   # Act
   test-capture gate-send "$(gate-stop-json)"
   # Assert
-  assert-contains "$TEST_STDOUT" '"decision":"block"'
+  assert-contains "$TEST_STDOUT" "$BLOCK_DECISION"
   assert-equal "" "$TEST_STDERR" "stderr"
   # Act
   printf 'repair\n' >> README.md
   test-capture gate-send "$(gate-stop-json "$SESSION" true)"
   # Assert
-  assert-contains "$TEST_STDOUT" '"decision":"block"' "second stop"
+  assert-contains "$TEST_STDOUT" "$BLOCK_DECISION" "second stop"
   # Act
   printf 'repair again\n' >> README.md
   test-capture gate-send "$(gate-stop-json "$SESSION" true)"
@@ -2276,7 +2421,7 @@ function test-quality-gate-accepts-whole-numbers-written-as-decimals() {
   test-capture "$SCRIPT" list
   # Assert
   assert-matches "$TEST_STDOUT" 'lint +lint +block +120s '
-  assert-matches "$TEST_STDOUT" 'test +test +block +120s '
+  assert-matches "$TEST_STDOUT" 'test +test-quality-gate +block +120s '
 
   return 0
 }
@@ -2294,13 +2439,13 @@ function test-quality-gate-copes-with-rules-that-print-decimals() {
   # Act
   test-capture gate-send "$(gate-stop-json)"
   # Assert
-  assert-contains "$TEST_STDOUT" '"decision":"block"'
+  assert-contains "$TEST_STDOUT" "$BLOCK_DECISION"
   assert-equal "" "$TEST_STDERR" "stderr"
   # Act
   printf 'repair\n' >> README.md
   test-capture gate-send "$(gate-stop-json "$SESSION" true)"
   # Assert
-  assert-contains "$TEST_STDOUT" '"decision":"block"' "second stop"
+  assert-contains "$TEST_STDOUT" "$BLOCK_DECISION" "second stop"
   # Act
   printf 'repair again\n' >> README.md
   test-capture gate-send "$(gate-stop-json "$SESSION" true)"
@@ -2323,7 +2468,7 @@ function test-quality-gate-ignores-warnings-while-reading-the-configuration() {
   # Act
   test-capture gate-send "$(gate-stop-json)"
   # Assert
-  assert-contains "$TEST_STDOUT" '"decision":"block"'
+  assert-contains "$TEST_STDOUT" "$BLOCK_DECISION"
   # Act
   test-capture "$SCRIPT" list
   # Assert
@@ -2349,7 +2494,7 @@ function test-quality-gate-times-out-a-gate-and-stops-its-process-group() {
   # Act
   test-capture gate-send "$(gate-stop-json)"
   # Assert
-  assert-contains "$(jq -r '.reason' <<< "$TEST_STDOUT")" "== lint (make lint) timed out after "
+  assert-contains "$(jq -r "$REASON_FILTER" <<< "$TEST_STDOUT")" "== lint (make lint) timed out after "
   assert-equal timeout "$(jq -r "$FIRST_GATE_STATE_FILTER" .git/quality-gate/last-run.json)" "individual timeout"
   [[ $((SECONDS - started)) -lt 12 ]] || { echo "ASSERTION FAILED: the hook waited for the gate's child" >&2; return 1; }
   pid="$(< "$TEST_TMP/pid")"
@@ -2380,7 +2525,7 @@ EOF
   # Act
   test-capture gate-send "$(gate-stop-json)"
   # Assert
-  assert-contains "$(jq -r '.reason' <<< "$TEST_STDOUT")" "timed out after"
+  assert-contains "$(jq -r "$REASON_FILTER" <<< "$TEST_STDOUT")" "timed out after"
   assert-file-exists "$TEST_TMP/child-cleaned"
 
   return 0
@@ -2438,7 +2583,7 @@ function test-quality-gate-reports-gates-the-time-budget-did-not-allow() {
   assert-contains "$TEST_STDOUT" "make lint"
   assert-contains "$TEST_STDOUT" "$LINT_LOG_FILENAME"
   assert-contains "$TEST_STDOUT" "make test"
-  assert-not-contains "$TEST_STDOUT" '"decision"'
+  assert-not-contains "$TEST_STDOUT" "$DECISION_KEY"
   assert-equal incomplete "$(jq -r "$FIRST_GATE_STATE_FILTER" .git/quality-gate/last-run.json)" "budget overrides explicit prerequisite"
   assert-equal not-run "$(jq -r "$SECOND_GATE_STATE_FILTER" .git/quality-gate/last-run.json)" "exhausted budget"
 
@@ -2539,10 +2684,10 @@ function test-quality-gate-pauses-from-the-next-prompt-and-resumes() {
   # Act
   test-capture "$SCRIPT" resume
   gate-start-turn
-  printf 'three\n' >> README.md
+  printf '%s\n' "$THIRD_LINE" >> README.md
   test-capture gate-send "$(gate-stop-json)"
   # Assert
-  assert-equal "$LINT_CALL"$'\n'"$TEST_CALL" "$(gate-calls)" "make calls"
+  assert-equal "$LINT_CALL"$'\n'"$TEST_CALL" "$(gate-calls)" "$MAKE_CALLS_LABEL"
 
   return 0
 }
@@ -2559,8 +2704,8 @@ function test-quality-gate-ignores-a-pause-made-during-the-turn() {
   # Act
   test-capture gate-send "$(gate-stop-json)"
   # Assert
-  assert-contains "$TEST_STDOUT" '"decision":"block"'
-  assert-contains "$(jq -r '.systemMessage' <<< "$TEST_STDOUT")" "The gate was paused during this turn, so the pause applies from the next prompt."
+  assert-contains "$TEST_STDOUT" "$BLOCK_DECISION"
+  assert-contains "$(jq -r "$SYSTEM_MESSAGE_FILTER" <<< "$TEST_STDOUT")" "The gate was paused during this turn, so the pause applies from the next prompt."
 
   return 0
 }
@@ -2576,7 +2721,7 @@ function test-quality-gate-removes-an-expired-pause() {
   test-capture gate-send "$(gate-stop-json)"
   # Assert
   assert-file-not-exists .git/quality-gate/paused
-  assert-equal "$LINT_CALL"$'\n'"$TEST_CALL" "$(gate-calls)" "make calls"
+  assert-equal "$LINT_CALL"$'\n'"$TEST_CALL" "$(gate-calls)" "$MAKE_CALLS_LABEL"
 
   return 0
 }
@@ -2642,7 +2787,7 @@ function test-quality-gate-run-runs-every-gate() {
   test-capture "$SCRIPT" run
   # Assert
   assert-equal 0 "$TEST_STATUS" "$EXIT_STATUS_LABEL"
-  assert-equal "$LINT_CALL"$'\n'"$TEST_CALL" "$(gate-calls)" "make calls"
+  assert-equal "$LINT_CALL"$'\n'"$TEST_CALL" "$(gate-calls)" "$MAKE_CALLS_LABEL"
   assert-contains "$TEST_STDOUT" "PASS   lint"
   assert-contains "$TEST_STDOUT" "PASS   test"
 
@@ -2721,7 +2866,7 @@ function test-quality-gate-lists-the-gates() {
   assert-equal 0 "$TEST_STATUS" "$EXIT_STATUS_LABEL"
   assert-matches "$TEST_STDOUT" 'NAME +TARGET +MODE +TIMEOUT +PATHS +DESCRIPTION'
   assert-matches "$TEST_STDOUT" 'lint +lint +block +120s +all'
-  assert-matches "$TEST_STDOUT" 'test +test +block +240s +all'
+  assert-matches "$TEST_STDOUT" 'test +test-quality-gate +block +240s +all'
   assert-equal 3 "$(wc -l <<< "$TEST_STDOUT" | tr -d ' ')" "lines of the gate list"
 
   return 0
@@ -2746,8 +2891,8 @@ function test-quality-gate-reruns-itself-with-a-newer-bash() {
   printf 'two\n' >> README.md
   test-capture gate-send-with-old-bash "$(gate-stop-json)"
   # Assert
-  assert-contains "$TEST_STDOUT" '"decision":"block"'
-  assert-equal "$LINT_CALL"$'\n'"$TEST_CALL" "$(gate-calls)" "make calls"
+  assert-contains "$TEST_STDOUT" "$BLOCK_DECISION"
+  assert-equal "$LINT_CALL"$'\n'"$TEST_CALL" "$(gate-calls)" "$MAKE_CALLS_LABEL"
 
   return 0
 }
@@ -2758,7 +2903,8 @@ function test-quality-gate-reruns-itself-with-a-newer-bash() {
 #   $1=[event JSON]
 function gate-send-with-old-bash() {
 
-  printf '%s' "$1" | /bin/bash "$SCRIPT" hook
+  local event="$1"
+  printf '%s' "$event" | /bin/bash "$SCRIPT" hook
 
   return 0
 }

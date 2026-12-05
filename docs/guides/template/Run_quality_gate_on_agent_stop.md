@@ -125,8 +125,8 @@ expected.
 - After a block, the hook runs the gates again only if the agent changed
   something. If it did not, the turn ends and the failures stand. The turn also
   ends if the hook cannot read how many times it has blocked.
-- If a gate cannot start, the hook still blocks on failures it has already
-  found and reports the remaining gates as unknown.
+- If a gate cannot start, the hook still blocks on failures it has already found
+  and reports the remaining gates as unknown.
 - The Copilot harness and Copilot CLI override a hook after eight blocks in a
   row. The Local harness documents no such limit, so `max_blocks` is the limit
   there. A hook that times out does not block.
@@ -143,11 +143,18 @@ expected.
 
 ## Gates that cannot run 🚫
 
-A gate may not run because a tool or service is missing, for example Docker is
-stopped. Its result is then unknown. The hook tells you what is missing and does
-not block the agent. `make quality-gate` still fails.
+A gate may not run because a tool or service is missing. A gate that explicitly
+publishes a prerequisite verdict is unknown, not passed. The hook reports it
+without blocking. `make quality-gate` still fails.
 
-`make test` handles this for you. For your own gate, do all three:
+The default `test` gate runs `make test-quality-gate`. It runs every target
+attached to `make test`, then the fast template and repository Bash suites, each
+with its own private verdict. Every part runs, even after a failure. The gate is
+unknown only when Bash suites report missing prerequisites and nothing else
+failed. Any other failure, including a repository target that cannot start, is a
+failure. `make test` itself publishes no verdict, because Make does not pass the
+private verdict path to prerequisites of the test aggregates. For your own gate,
+do all three:
 
 1. Print a line starting with `PREREQUISITE:` that says what is missing and how
    to check it.

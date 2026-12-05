@@ -34,9 +34,8 @@ lint: # Run linter to check code style and errors (set check=all|staged-changes|
 typecheck: # Run type checker @Quality
 	# TODO: Implement type checking required for this repository
 
-test: # Run all tests @Quality
-	./scripts/tests/run-test-suites.sh
-	# TODO: Add fast project tests while keeping the existing Bash tests
+test: # Run fast tests @Quality
+	# TODO: Attach tests from your project or service Make modules
 
 check: # Run all format, lint, type and test checks @Quality
 	$(MAKE) format

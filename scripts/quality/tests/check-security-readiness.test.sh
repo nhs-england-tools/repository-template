@@ -135,6 +135,10 @@ function main() {
     test-security-readiness-combined-warning-once \
     test-security-readiness-warns-once-when-docker-is-disabled \
     test-security-readiness-repository-accepts-safe-baseline \
+    test-security-readiness-batches-baseline-reads \
+    test-security-readiness-reports-baseline-inventory-failure \
+    test-security-readiness-keeps-baseline-diagnostic-order \
+    test-security-readiness-retries-failed-baseline-batches \
     test-security-readiness-repository-rejects-invalid-owners \
     test-security-readiness-repository-ignores-comment-owners \
     test-security-readiness-repository-rejects-unsupported-patterns \
@@ -167,10 +171,14 @@ function main() {
   return 0
 }
 
-# Build the fixture repository once, every test starts from a copy.
+# Build the fixture repository once, every test starts from a copy. The
+# fixture mise.toml and .github directory are the same in every copy, so add
+# them here rather than in each test.
 function test-suite-setup() {
 
   quality-build-fixture-base
+  cp "$TEST_REPO_ROOT/scripts/quality/tests/mise.toml.test" "$SUITE_TMP/quality-fixture-base/mise.toml"
+  mkdir -p "$SUITE_TMP/quality-fixture-base/.github" "$SUITE_TMP/quality-fixture-base/scripts/config"
 
   return 0
 }
@@ -1206,8 +1214,6 @@ function security-readiness-create-repo() {
 
   local repo="$TEST_TMP/repo"
   cp -Rp "$SUITE_TMP/quality-fixture-base" "$repo"
-  cp "$TEST_REPO_ROOT/scripts/quality/tests/mise.toml.test" "$repo/mise.toml"
-  mkdir -p "$repo/.github" "$repo/scripts/config"
   printf '# Review-by: 2027-01-01\n* @example/team\n' > "$repo/.github/CODEOWNERS"
   printf '%s\n' "$SAFE_SECURITY" > "$repo/.github/SECURITY.md"
   printf '# Contributing\nOpen a pull request.\n' > "$repo/.github/CONTRIBUTING.md"
@@ -1245,6 +1251,116 @@ function test-security-readiness-repository-accepts-safe-baseline() {
   assert-equal 0 "$TEST_STATUS" "$EXIT_STATUS_LABEL: $TEST_STDERR"
   assert-equal '' "$TEST_STDERR" 'no diagnostics'
   assert-equal '' "$TEST_STDOUT" "$STDOUT_LABEL"
+
+  return 0
+}
+
+function test-security-readiness-batches-baseline-reads() {
+
+  # Arrange
+  security-readiness-repository-create-repo
+  test-isolate-path yq jq
+  local real_git real_jq call inventories=0 unbounded=0 evaluations=0
+  real_git="$(type -P git)"
+  real_jq="$(type -P jq)"
+  export REAL_GIT="$real_git" REAL_JQ="$real_jq"
+  # shellcheck disable=SC2016
+  test-stub git 'exec "$REAL_GIT" "$@"'
+  # shellcheck disable=SC2016
+  test-stub jq 'exec "$REAL_JQ" "$@"'
+  test-stub date "$REVIEW_DATE_STUB"
+  cd "$TEST_TMP/repo"
+  # Act
+  test-capture env GITHUB_ACTIONS=false ./scripts/quality/check-security-readiness.sh
+  # Assert
+  assert-equal 0 "$TEST_STATUS" "$EXIT_STATUS_LABEL: $TEST_STDERR"
+  assert-equal '' "$TEST_STDERR" 'safe baseline has no diagnostics'
+  while IFS= read -r call; do
+    [[ $call != *ls-files* ]] || inventories=$((inventories + 1))
+    # The whole index can hold many thousands of paths
+    [[ $call != *'ls-files -z --cached' ]] || unbounded=$((unbounded + 1))
+  done <<< "$(test-stub-calls git)"
+  while IFS= read -r call; do
+    [[ -z $call ]] || evaluations=$((evaluations + 1))
+  done <<< "$(test-stub-calls jq)"
+  assert-equal 2 "$inventories" 'one workflow selection and one baseline inventory'
+  assert-equal 0 "$unbounded" 'baseline inventory reads only candidate paths'
+  assert-equal 2 "$evaluations" 'one baseline batch and one workflow evaluation'
+
+  return 0
+}
+
+function test-security-readiness-reports-baseline-inventory-failure() {
+
+  # Arrange
+  security-readiness-repository-create-repo
+  local real_git
+  real_git="$(type -P git)"
+  export REAL_GIT="$real_git"
+  # shellcheck disable=SC2016
+  test-stub git '
+    if [[ $1 == ls-files && " $* " == *" --cached "* ]]; then
+      echo "index read denied" >&2
+      exit 1
+    fi
+    exec "$REAL_GIT" "$@"
+  '
+  # Act
+  security-readiness-repository-run-check
+  # Assert
+  assert-equal 1 "$TEST_STATUS" "$EXIT_STATUS_LABEL"
+  assert-contains "$TEST_STDERR" 'cannot read tracked baseline files' 'inventory diagnostic'
+  assert-contains "$TEST_STDERR" 'index read denied' 'Git failure is surfaced'
+
+  return 0
+}
+
+function test-security-readiness-keeps-baseline-diagnostic-order() {
+
+  # Arrange
+  security-readiness-repository-create-repo
+  printf '# Review-by: 2027-01-01\n* @individual\n' > "$TEST_TMP/repo/.github/CODEOWNERS"
+  mkdir "$TEST_TMP/repo/docs"
+  cp "$TEST_TMP/repo/.github/SECURITY.md" "$TEST_TMP/repo/docs/SECURITY.md"
+  git -C "$TEST_TMP/repo" add docs/SECURITY.md
+  rm "$TEST_TMP/repo/.github/SECURITY.md"
+  printf ' \n' > "$TEST_TMP/repo/.github/CONTRIBUTING.md"
+  # Act
+  security-readiness-repository-run-check
+  # Assert
+  assert-equal 1 "$TEST_STATUS" "$EXIT_STATUS_LABEL"
+  assert-matches "$TEST_STDERR" 'ERROR: \.github/CODEOWNERS:.*ERROR: \.github/SECURITY\.md:.*ERROR: \.github/CONTRIBUTING\.md:' 'diagnostics keep baseline order'
+
+  return 0
+}
+
+function test-security-readiness-retries-failed-baseline-batches() {
+
+  # Arrange
+  security-readiness-repository-create-repo
+  printf '# Review-by: 2027-01-01\n* @individual\n' > "$TEST_TMP/repo/.github/CODEOWNERS"
+  printf ' \n' > "$TEST_TMP/repo/.github/CONTRIBUTING.md"
+  test-isolate-path yq jq
+  local real_jq
+  real_jq="$(type -P jq)"
+  export REAL_JQ="$real_jq"
+  # shellcheck disable=SC2016
+  test-stub jq '
+    if [[ " $* " == *" --argjson count "* ]]; then
+      echo "batch read denied" >&2
+      exit 1
+    fi
+    exec "$REAL_JQ" "$@"
+  '
+  test-stub date "$REVIEW_DATE_STUB"
+  cd "$TEST_TMP/repo"
+  # Act
+  test-capture env GITHUB_ACTIONS=false ./scripts/quality/check-security-readiness.sh
+  # Assert
+  assert-equal 1 "$TEST_STATUS" "$EXIT_STATUS_LABEL"
+  assert-contains "$TEST_STDERR" 'batch read denied' 'batch failure is surfaced'
+  assert-contains "$TEST_STDERR" 'ERROR: .github/CODEOWNERS:' 'first baseline failure survives retry'
+  assert-contains "$TEST_STDERR" 'ERROR: .github/CONTRIBUTING.md:' 'later baseline failure survives retry'
 
   return 0
 }
@@ -1816,8 +1932,6 @@ function security-readiness-repository-create-repo() {
 
   local repo="$TEST_TMP/repo"
   cp -Rp "$SUITE_TMP/quality-fixture-base" "$repo"
-  cp "$TEST_REPO_ROOT/scripts/quality/tests/mise.toml.test" "$repo/mise.toml"
-  mkdir -p "$TEST_TMP/repo/.github"
   printf '%s\n' "$SAFE_OWNERS" > "$TEST_TMP/repo/.github/CODEOWNERS"
   printf '%s\n' "$SAFE_SECURITY" > "$TEST_TMP/repo/.github/SECURITY.md"
   printf '# Contributing\nOpen a pull request.\n' > "$TEST_TMP/repo/.github/CONTRIBUTING.md"

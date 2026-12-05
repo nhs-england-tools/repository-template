@@ -111,7 +111,7 @@ pull request:
    `make toolchain-upgrade`.
 4. Update the matching `[_.docker]` entries for any tool that changed, see
    [Docker Images](#docker-images).
-5. Run `make test` and `make lint`. Review the workflow results and the
+5. Run `make test-all` and `make lint`. Review the workflow results and the
    `mise.toml`, `mise.lock` and `.mise/locks/` changes together. Stage any newly
    created `.mise/locks/` sidecars first, because lint checks tracked files
    only.
@@ -162,13 +162,14 @@ Pull the revised pins and run the checks that use them:
 ```shell
 make docker-pull-pinned-images
 FORCE_USE_DOCKER=true make lint
-FORCE_USE_DOCKER=true make test
+make test-slow
 ```
 
-The pull command checks that every pinned image is available. The forced runs
-are an optional smoke test that uses the pinned containers instead of locally
-installed tools, and exercises only the images used by lint and the formatting
-checks.
+The pull command checks that every pinned image is available. The forced lint
+run is an optional smoke test that uses the pinned containers instead of locally
+installed tools, for the lint and formatting checks. `make test-slow` runs the
+suites that need a Docker daemon, including secret scanning with the pinned
+image.
 
 ### GitHub Actions and Runners
 
@@ -223,9 +224,9 @@ Homebrew changes are local to your machine and are not part of the pull request.
 
 Review all version, SHA, digest and lockfile changes. Confirm that every
 `[_.docker]` version matches its `[tools]` entry. Run the repository checks
-before merging:
+before merging. `make test-all` includes the suites that need a Docker daemon:
 
 ```shell
-make test
+make test-all
 make lint
 ```

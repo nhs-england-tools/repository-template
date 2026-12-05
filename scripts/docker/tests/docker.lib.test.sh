@@ -1648,7 +1648,8 @@ function stub-docker-compose-recording-cwd() {
 #   $2...=[Compose arguments]
 function compose-run-in() {
 
-  cd "$1" || return "$?"
+  local dir="$1"
+  cd "$dir" || return "$?"
   shift
   _docker-compose-run "$@" || return "$?"
 

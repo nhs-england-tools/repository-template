@@ -18,7 +18,7 @@ set -euo pipefail
 # image pinned in 'mise.toml.test'.
 #
 # Usage:
-#   $ ./scripts/docker/tests/docker.test.sh
+#   $ ./scripts/docker/tests/docker.slow.test.sh
 #
 # Arguments (provided as environment variables):
 #   VERBOSE=true  # Show all the executed commands, default is 'false'
@@ -80,7 +80,7 @@ function test-suite-setup() {
   set -e
   if [[ $rc -ne 0 ]]; then
     cat "$SUITE_TMP/build.log" >&2
-    print-diagnostic error "docker-build failed in the suite setup (exit $rc). Tests did not run. Review the build output above, then rerun: bash scripts/docker/tests/docker.test.sh"
+    print-diagnostic error "docker-build failed in the suite setup (exit $rc). Tests did not run. Review the build output above, then rerun: bash scripts/docker/tests/docker.slow.test.sh"
     return 1
   fi
 

@@ -202,17 +202,23 @@ function security-readiness-approved-writes() {
 #   $4=[approved write permissions as a JSON array]
 function security-readiness-check() {
 
-  local file="$1" kind="$2" path="$3" approved="$4" json violations violation failed=0
+  local file="$1" kind="$2" path="$3" approved="$4" json violations violation rc=0 failed=0
 
   # yq reports the line and column of a YAML syntax error on stderr
-  if ! json="$(yq -o=json 'explode(.)' "$file")" \
-    || ! jq -e 'type == "object"' <<< "$json" > /dev/null 2>&1; then
+  if ! json="$(yq -o=json 'explode(.)' "$file")"; then
     security-readiness-error "$file" "file is not a valid YAML mapping"
     return 1
   fi
-  if ! violations="$(jq -r -L scripts/quality --arg kind "$kind" --arg path "$path" --argjson approved "$approved" \
-    'include "check-security-readiness"; yaml_diagnostics($kind; $path; $approved)' <<< "$json")"; then
-    security-readiness-error "$file" "file cannot be evaluated against the security baseline"
+  violations="$(jq -rs -L scripts/quality --arg kind "$kind" --arg path "$path" --argjson approved "$approved" \
+    'include "check-security-readiness";
+      if length == 0 or any(.[]; type != "object") then "" | halt_error(4)
+      else .[] | yaml_diagnostics($kind; $path; $approved) end' <<< "$json")" || rc=$?
+  if [[ $rc -ne 0 ]]; then
+    if [[ $rc -eq 4 ]]; then
+      security-readiness-error "$file" "file is not a valid YAML mapping"
+    else
+      security-readiness-error "$file" "file cannot be evaluated against the security baseline"
+    fi
     return 1
   fi
   [[ -n "$violations" ]] || return 0
@@ -265,59 +271,125 @@ function security-readiness-namespace() {
   return 0
 }
 
-# Check baseline files and warn about unfinished template adoption.
+# Read tracked baseline paths once and evaluate the files together, preserving
+# diagnostic order and warning about unfinished template adoption.
 # Arguments:
 #   $1=[repository namespace, 'nhs' or 'other']
 function security-readiness-check-repository() {
 
-  local namespace="$1" kind file today failed=0
+  local namespace="$1" kind file today inventory diagnostics index level message failed=0
+  local -A tracked=() candidates=(
+    [codeowners]='.github/CODEOWNERS'
+    [security]='SECURITY.md .github/SECURITY.md docs/SECURITY.md'
+    [contributing]='.github/CONTRIBUTING.md CONTRIBUTING.md docs/CONTRIBUTING.md'
+    [licence]='LICENCE.md LICENCE LICENSE LICENSE.md LICENSE.txt LICENCE.txt COPYING'
+    [makefile]='Makefile'
+    [readme]='README.md'
+    [conduct]='.github/CODE_OF_CONDUCT.md CODE_OF_CONDUCT.md docs/CODE_OF_CONDUCT.md'
+  )
+  local -a baseline_kinds=(codeowners security contributing licence makefile readme conduct)
+  local -a kinds=() files=() arguments=() errors=() names=() paths=()
   if ! today="$(date -u +%F)"; then
     security-readiness-error .github/CODEOWNERS "cannot determine today's UTC date"
     return 1
   fi
 
-  for kind in codeowners security contributing licence makefile readme conduct; do
-    case "$kind" in
-      codeowners) file="$(security-readiness-find-file .github/CODEOWNERS)" ;;
-      security) file="$(security-readiness-find-file SECURITY.md .github/SECURITY.md docs/SECURITY.md)" ;;
-      contributing) file="$(security-readiness-find-file .github/CONTRIBUTING.md CONTRIBUTING.md docs/CONTRIBUTING.md)" ;;
-      licence) file="$(security-readiness-find-file LICENCE.md LICENCE LICENSE LICENSE.md LICENSE.txt LICENCE.txt COPYING)" ;;
-      makefile) file=Makefile ;;
-      readme) file=README.md ;;
-      conduct) file="$(security-readiness-find-file .github/CODE_OF_CONDUCT.md CODE_OF_CONDUCT.md docs/CODE_OF_CONDUCT.md)" ;;
-      *) return 1 ;;
-    esac
+  for kind in "${baseline_kinds[@]}"; do
+    read -r -a names <<< "${candidates[$kind]}"
+    paths+=("${names[@]}")
+  done
+  inventory="$(mktemp)" || {
+    security-readiness-error .github/CODEOWNERS "cannot allocate tracked baseline inventory"
+    return 1
+  }
+  # Only the candidate paths, as the whole index can hold many thousands
+  if ! git ls-files -z --cached -- "${paths[@]}" > "$inventory"; then
+    print-diagnostic error "cannot read tracked baseline files"
+    rm -f "$inventory" || return "$?"
+    return 1
+  fi
+  while IFS= read -r -d '' file; do
+    tracked["$file"]=1
+  done < "$inventory"
+  rm -f "$inventory" || return "$?"
+
+  for kind in "${baseline_kinds[@]}"; do
+    read -r -a names <<< "${candidates[$kind]}"
+    security-readiness-find-file file tracked "${names[@]}"
     case "$kind" in
       makefile | readme | conduct)
-        git ls-files --error-unmatch -- "$file" > /dev/null 2>&1 || continue
+        [[ -n ${tracked[$file]:-} ]] || continue
         ;;
       *) ;;
     esac
+    index="${#files[@]}"
+    kinds+=("$kind")
+    files+=("$file")
     if [[ -z "$file" || ! -f "$file" || ! -r "$file" || -L "$file" ]] \
-      || ! git ls-files --error-unmatch -- "$file" > /dev/null 2>&1; then
-      print-diagnostic error "${file:-$kind}: a tracked, readable, regular $kind file is required"
+      || [[ -z ${tracked[$file]:-} ]]; then
+      errors[index]="a tracked, readable, regular $kind file is required"
+      arguments+=(--arg "error$index" "${errors[index]}")
       failed=1
       continue
     fi
-    security-readiness-check-file "$kind" "$file" "$today" "$namespace" || failed=1
+    arguments+=(--arg "kind$index" "$kind" --rawfile "content$index" "$file")
   done
+
+  if [[ ${#files[@]} -gt 0 ]]; then
+    if diagnostics="$(jq -nr -L scripts/quality --arg today "$today" --arg namespace "$namespace" \
+      --argjson count "${#files[@]}" "${arguments[@]}" \
+      'include "check-security-readiness";
+        range(0; $count) as $i |
+        if $ARGS.named | has("error\($i)") then
+          "\($i)\tERROR\t\($ARGS.named["error\($i)"])"
+        else
+          repository_diagnostics($ARGS.named["kind\($i)"]; $ARGS.named["content\($i)"]; $today; $namespace) |
+          "\($i)\t\(.)"
+        end')"; then
+      if [[ -n $diagnostics ]]; then
+        while IFS=$'\t' read -r index level message; do
+          if [[ $level == WARNING ]]; then
+            print-diagnostic warning "${files[index]}: $message"
+          else
+            print-diagnostic error "${files[index]}: $message"
+            failed=1
+          fi
+        done <<< "$diagnostics"
+      fi
+    else
+      # Retry individually so one unreadable file does not hide other results.
+      print-diagnostic error "tracked baseline batch cannot be evaluated. Retrying individual files"
+      failed=1
+      for index in "${!files[@]}"; do
+        if [[ -n ${errors[index]:-} ]]; then
+          print-diagnostic error "${files[index]}: ${errors[index]}"
+        else
+          security-readiness-check-file "${kinds[index]}" "${files[index]}" "$today" "$namespace" || failed=1
+        fi
+      done
+    fi
+  fi
 
   return "$failed"
 }
 
-# Print the first tracked candidate, preserving precedence for missing files.
+# Select the first tracked candidate, preserving precedence for missing files.
 # Arguments:
-#   $@=[candidate paths in precedence order]
+#   $1=[output path variable] $2=[tracked path set]
+#   $3...=[candidate paths in precedence order]
+# shellcheck disable=SC2034
 function security-readiness-find-file() {
 
-  local file default="$1"
-  for file in "$@"; do
-    if git ls-files --error-unmatch -- "$file" > /dev/null 2>&1; then
-      printf '%s\n' "$file"
+  local -n selected_file="$1" tracked_files="$2"
+  shift 2
+  local candidate
+  selected_file="$1"
+  for candidate in "$@"; do
+    if [[ -n ${tracked_files[$candidate]:-} ]]; then
+      selected_file="$candidate"
       return 0
     fi
   done
-  printf '%s\n' "$default"
 
   return 0
 }

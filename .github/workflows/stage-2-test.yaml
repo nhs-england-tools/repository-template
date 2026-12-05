@@ -64,10 +64,11 @@ jobs:
           cache: true
           github_token: ${{ secrets.GITHUB_TOKEN }}
       - name: "🧪 Run type checks and tests"
+        id: test
         run: |
           make toolchain-verify-gnu
-          make typecheck test
-      - name: "📤 Save the result of fast test suite"
+          make typecheck test-all
+      - name: "📤 Save test results"
         run: |
           echo "Nothing to save"
   perform-static-analysis:

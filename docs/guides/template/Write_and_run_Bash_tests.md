@@ -11,9 +11,8 @@
 The template provides a Bash test harness in
 [test.lib.sh](../../../scripts/tests/test.lib.sh) and a suite runner in
 [run-test-suites.sh](../../../scripts/tests/run-test-suites.sh). Use them for
-repository scripts and Make wrappers. The template runs these suites through the
-quick-feedback `make test` target. Add fast project and system tests, such as
-unit tests, to that target. Keep slower tests in separate targets. See
+repository scripts and Make wrappers. `make test` runs the fast suites. Attach
+other fast tests to `test` and slower tests to `test-slow`. See
 [Use Bash and Make](Use_Bash_and_Make.md#compose-with-root-lifecycle-targets).
 
 ## Prerequisites and discovery 🔍
@@ -22,42 +21,76 @@ Complete the [quick start](../../../README.md#quick-start-) and run
 `make toolchain-verify-gnu`. Tests require the GNU Bash and userland versions
 used by the scripts. Execute the commands below from the repository root.
 
-`make test` discovers `*.test.sh` files under `scripts/`, including tracked
-files and non-ignored untracked files. Keep each suite in a `tests/` directory
-next to the code it tests, and make it executable. A discovered non-executable
-suite fails the run. Ignored files and deleted files are excluded. Discovery
-does not descend into a nested Git repository unless `dir` points inside it.
+The runner discovers `*.test.sh` files under `scripts/`, including tracked files
+and non-ignored untracked files. Keep each suite in a `tests/` directory next to
+the code it tests, and make it executable. A discovered non-executable suite
+fails the run. Ignored files and deleted files are excluded. Discovery does not
+descend into a nested Git repository unless `dir` points inside it.
 
-The full run includes the Docker integration suite, which needs a running Docker
-daemon. Suites that stub Docker can run without the daemon. A missing runtime is
-a prerequisite failure, not evidence that the integration passed.
+The template owns the roots listed in
+[template-tests.yaml](../../../scripts/config/template-tests.yaml). The template
+maintains this inventory when roots or suites change. Adopters do not edit it.
+All other folders belong to the repository without configuration. Extra suites
+inside a template root fail inventory validation. Move them to a
+repository-owned folder.
+
+Suites ending in `.slow.test.sh` are slow. Other suites are fast. Choose the
+slow suffix when measured runtime or setup costs justify it. For example:
+
+```text
+scripts/docker/tests/docker.lib.test.sh                 template, fast
+scripts/docker/tests/docker.slow.test.sh                template, slow
+scripts/developer-tools/tests/check-version.test.sh     repository, fast
+scripts/release/tests/package-artifact.test.sh          repository, fast
+scripts/release/tests/package-artifact.slow.test.sh     repository, slow
+```
+
+The fast packaging suite can stub external tools. A slow suite can exercise them
+with a large temporary fixture. Each suite is selected as a whole. A direct
+suite invocation always runs every registered test in it.
+
+Repository suites source `../../tests/test.lib.sh`. Public template libraries
+are the `*.lib.sh` files directly inside template roots, such as
+`scripts/docker/docker.lib.sh` and `scripts/cicd/github-actions.lib.sh`. Other
+helpers inside template `tests/` folders are internal. Source public libraries
+instead of copying or editing them. Put repository extensions in their own
+folders, even when they extend template functionality. Propose needed changes
+upstream and record approved local exceptions in the pull request.
+
+Owner-filtered runs need `yq` and `jq` to validate the complete inventory.
+Missing tools are unavailable prerequisites. Invalid or stale inventories fail
+before any suite starts. The full run includes real-Docker suites that need a
+running Docker daemon and their pinned images. Suites that stub Docker can run
+without the daemon.
 
 If a test cannot run because a tool or service is missing, exit with status `77`
 and print a line starting with `PREREQUISITE:` that names it and how to check
 it. `test-isolate-path` does this for you. The runner then reports the test as
-`UNAVAILABLE`, not `FAIL`. That is still not a pass, so `make test` fails. If
-any test really fails, the result is `FAIL`.
+`UNAVAILABLE`, not `FAIL`. That is still not a pass. A Make aggregate returns
+failure when any selected suite is unavailable or fails. A direct runner call
+returns 77 when unavailable prerequisites are the only problem. A genuine
+failure takes precedence.
 
 `test-isolate-path` fails the test if you give it an invalid tool name or call
 it again with a new tool. Name every tool in the first call.
 
 ## Write a small suite 📝
 
-Create `scripts/example/greeting.lib.sh`:
+Create `scripts/developer-tools/check-version.lib.sh`:
 
 ```shell
 #!/usr/bin/env bash
 
-function greeting() {
+function check-version() {
   if [[ -z "${1:-}" ]]; then
-    echo "name is required" >&2
+    echo "version is required" >&2
     return 2
   fi
-  printf 'Hello, %s!\n' "$1"
+  printf 'Checking tool version %s\n' "$1"
 }
 ```
 
-Create `scripts/example/tests/greeting.test.sh`:
+Create `scripts/developer-tools/tests/check-version.test.sh`:
 
 ```shell
 #!/usr/bin/env bash
@@ -68,25 +101,25 @@ set -euo pipefail
 # shellcheck disable=SC1091
 source "$(dirname "${BASH_SOURCE[0]}")/../../tests/test.lib.sh"
 # shellcheck disable=SC1091
-source "$(dirname "${BASH_SOURCE[0]}")/../greeting.lib.sh"
+source "$(dirname "${BASH_SOURCE[0]}")/../check-version.lib.sh"
 
 cd "$(git rev-parse --show-toplevel)"
 
-function test-greeting-with-name() {
-  test-capture greeting "Ada Lovelace"
+function test-check-version-with-value() {
+  test-capture check-version "1.2.3"
   assert-equal 0 "$TEST_STATUS" "exit status"
-  assert-equal "Hello, Ada Lovelace!" "$TEST_STDOUT" "greeting"
+  assert-equal "Checking tool version 1.2.3" "$TEST_STDOUT" "version"
   assert-equal "" "$TEST_STDERR" "stderr"
 }
 
-function test-greeting-without-name() {
-  test-capture greeting
+function test-check-version-without-value() {
+  test-capture check-version
   assert-equal 2 "$TEST_STATUS" "exit status"
   assert-equal "" "$TEST_STDOUT" "stdout"
-  assert-contains "$TEST_STDERR" "name is required"
+  assert-contains "$TEST_STDERR" "version is required"
 }
 
-test-run-suite test-greeting-with-name test-greeting-without-name
+test-run-suite test-check-version-with-value test-check-version-without-value
 ```
 
 The ShellCheck directives account for sourced files and test functions called
@@ -94,8 +127,8 @@ indirectly by the harness. Use them only where needed. Make the suite executable
 and run it:
 
 ```shell
-chmod +x scripts/example/tests/greeting.test.sh
-./scripts/example/tests/greeting.test.sh
+chmod +x scripts/developer-tools/tests/check-version.test.sh
+./scripts/developer-tools/tests/check-version.test.sh
 ```
 
 Expect two `PASS` lines and a summary showing two passing tests. Register each
@@ -212,20 +245,45 @@ Run one suite directly or restrict discovery to a directory:
 ./scripts/quality/tests/check-file-format.test.sh
 dir=scripts/quality ./scripts/tests/run-test-suites.sh
 make test
+make test-slow
+make test-all
 ```
 
-The suite runner starts all discovered suites in parallel, then prints their
+`make test` selects template and repository fast suites. `make test-slow`
+selects both owners' slow suites. `make test-all` runs both aggregates. All
+three keep going after a failure, including repository prerequisites attached to
+either aggregate. The four Bash leaves can run independently:
+
+```shell
+make --keep-going test-template-fast test-template-slow
+make --keep-going test-bash-fast test-bash-slow
+```
+
+The first command selects template Bash suites. The second selects only
+repository Bash suites. Non-Bash tests use their own targets. Attach independent
+targets to `test` or `test-slow`, never to a Bash leaf. Keep-going attempts
+independent targets after a failure. It cannot run a target with a failed
+prerequisite, continue within a failed recipe or recover from interruption. It
+covers discoverable suites and registered targets, not ignored files,
+unregistered test functions or unregistered non-Bash tests.
+
+The direct runner defaults to all owners and tiers without needing the manifest.
+Set `TEST_OWNER=template|repository` and `TEST_TIER=fast|slow` to filter it.
+`dir` intersects selection with a directory. An excluded tier is reported as
+`Other tier`, not passed. An empty repository group is normal.
+
+The suite runner starts all selected suites in parallel, then prints their
 output in a stable order and a summary of passed, failed and unavailable suites.
 The exit status is non-zero unless every suite passed. Each failed suite comes
 with a `VERBOSE=true` command to rerun it. During a review, report failures
 rather than changing tests or the environment.
 
 Within a suite, `TEST_JOBS` controls parallel tests and defaults to the CPU
-count. It does not limit how many suites `make test` starts. For a sequential,
+count. It does not limit how many suites the runner starts. For a sequential,
 verbose diagnostic run, use one suite:
 
 ```shell
-TEST_JOBS=1 VERBOSE=true ./scripts/example/tests/greeting.test.sh
+TEST_JOBS=1 VERBOSE=true ./scripts/developer-tools/tests/check-version.test.sh
 ```
 
 `VERBOSE=true` enables tracing and shows output from passing tests. To trace a

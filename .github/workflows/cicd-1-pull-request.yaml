@@ -83,7 +83,7 @@ jobs:
     name: "🧪 Test stage"
     permissions:
       contents: read
-    needs: [metadata, commit-stage]
+    needs: [metadata]
     uses: ./.github/workflows/stage-2-test.yaml
     with:
       build_datetime_london: "${{ needs.metadata.outputs.build_datetime_london }}"
@@ -100,7 +100,7 @@ jobs:
     name: "🏗️ Build stage"
     permissions:
       contents: read
-    needs: [metadata, test-stage]
+    needs: [metadata, commit-stage, test-stage]
     uses: ./.github/workflows/stage-3-build.yaml
     with:
       build_datetime_london: "${{ needs.metadata.outputs.build_datetime_london }}"

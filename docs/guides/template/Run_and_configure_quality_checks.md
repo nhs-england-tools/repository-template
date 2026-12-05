@@ -65,11 +65,11 @@ Written guidance can be skimmed or forgotten. A failing check gives a definite
 answer, and its output lands in the agent's context exactly where it is needed.
 
 The repository closes the loop with a Stop hook. When a GitHub Copilot agent
-tries to finish a turn that changed files, the hook runs `make lint` and
-`make test`. If either fails, it sends a short report back and the agent carries
-on, up to three times per turn. A gate that cannot run for a reason outside the
-code, such as a stopped Docker daemon, is reported to you instead, because the
-agent cannot fix it.
+tries to finish a turn that changed files, the hook runs `make lint` and the
+fast tests through `make test-quality-gate`. If either fails, it sends a short
+report back and the agent carries on, up to three times per turn. A gate that
+cannot run for a reason outside the code, such as a missing tool, is reported to
+you instead, because the agent cannot fix it.
 [Run the quality gate when the agent stops](Run_quality_gate_on_agent_stop.md)
 covers the hook in detail.
 
@@ -105,12 +105,12 @@ changes to them as carefully as code. See
 
 The same Make targets run at four points, from your terminal to the pipeline:
 
-| Where           | When it runs                                                | What it runs                                                                                          |
-| --------------- | ----------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
-| On demand       | When you run it                                             | `make lint`, one `make lint-*` target or `make check`, with any `check=` mode                         |
-| Agent Stop hook | When a Copilot agent finishes a turn that changed files     | The gates in `quality-gates.yaml`, which are `make lint` and `make test` by default                   |
-| Git pre-commit  | On every commit, once `make config` has installed the hooks | Each lint check, `make scan-secrets` and `make test`                                                  |
-| CI/CD pipeline  | On pull requests, the merge queue and pushes to `main`      | Each lint check and the secret scan in the commit stage, then `make typecheck test` in the test stage |
+| Where           | When it runs                                                | What it runs                                                                                              |
+| --------------- | ----------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| On demand       | When you run it                                             | `make lint`, one `make lint-*` target or `make check`, with any `check=` mode                             |
+| Agent Stop hook | When a Copilot agent finishes a turn that changed files     | The gates in `quality-gates.yaml`, which are `make lint` and `make test-quality-gate` by default          |
+| Git pre-commit  | On every commit, once `make config` has installed the hooks | Each lint check, `make scan-secrets` and `make test`                                                      |
+| CI/CD pipeline  | On pull requests, the merge queue and pushes to `main`      | Each lint check and the secret scan in the commit stage, then `make typecheck test-all` in the test stage |
 
 Every stage calls the same target with the same pinned tools, so a finding means
 the same thing everywhere. Each stage also catches what the one before it
@@ -151,12 +151,14 @@ work on a particular finding:
 Adapt the root lifecycle targets for your project. `make format` currently
 formats Markdown, and `make typecheck` is a placeholder. Treat `make test` as
 the quick-feedback target for development, not necessarily the project's full
-test suite. It currently runs the template's
-[Bash suites](Write_and_run_Bash_tests.md). Add fast project and system tests,
-such as unit tests, to it. Keep slower integration and end-to-end tests in
-separate targets. Speed matters here, because the Stop hook runs `make test`
-within a time budget at the end of every agent turn that changes files.
-`make check` runs `format`, `lint`, `typecheck` and `test`, in that order.
+test suite. It runs the template and repository fast
+[Bash suites](Write_and_run_Bash_tests.md). Attach independent fast project
+tests to `test` and slower tests to `test-slow`. `make test`, `make test-slow`
+and `make test-all` keep going after a failure, so every registered target runs.
+CI runs `make test-all` in the test stage. Speed matters here, because the Stop
+hook runs the fast tests through `make test-quality-gate` within a time budget
+at the end of every agent turn that changes files. `make check` runs `format`,
+`lint`, `typecheck` and `test`, in that order.
 
 The lint targets validate files without rewriting them. `make format` and
 `make check` can change files. Neither stages the results. Review `git diff`
@@ -236,10 +238,9 @@ Edit the relevant tool's rules and exclusions. Exclusion formats differ:
   [`.markdownlintignore`](../../../scripts/config/.markdownlintignore) excludes
   paths.
 - Markdown formatter:
-  [`prettier-markdown.yaml`](../../../scripts/config/prettier-markdown.yaml) sets
-  rules.
-  [`.prettierignore`](../../../scripts/config/.prettierignore) uses Git ignore
-  patterns.
+  [`prettier-markdown.yaml`](../../../scripts/config/prettier-markdown.yaml)
+  sets rules. [`.prettierignore`](../../../scripts/config/.prettierignore) uses
+  Git ignore patterns.
 - Markdown links: [`lychee.toml`](../../../scripts/config/lychee.toml) checks
   local links by default. Its `exclude` expressions match links, not files.
 - Shell lint: ShellCheck directives set rules.
