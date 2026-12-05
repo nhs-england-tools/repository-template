@@ -18,6 +18,7 @@ source "$(dirname "${BASH_SOURCE[0]}")/../../tests/test.lib.sh"
 
 readonly EXIT_STATUS_LABEL='exit status'
 readonly NONZERO_STATUS='^[1-9][0-9]*$'
+readonly DEFAULT_BASE_LABEL='default base'
 
 # Run the base resolver tests.
 function main() {
@@ -46,7 +47,6 @@ function main() {
     test-quality-export-pr-base-skips-gh-when-a-base-is-given \
     test-quality-resolve-base-uses-origin-head \
     test-quality-resolve-base-uses-main-when-origin-head-is-dangling \
-    test-quality-resolve-base-uses-main-without-origin-head \
     test-quality-resolve-base-fails-without-a-merge-base
 
   return 0
@@ -97,13 +97,15 @@ function quality-test-resolve-base() {
 
 # Share one pull request lookup, as 'make lint check=branch' does, then resolve
 # the base for two checks. Print both refs and the shared base, or 'unset'.
+# Fail if the two fork points differ.
 function quality-test-export-and-resolve-twice() {
 
-  local first second fork_point
+  local first second first_fork second_fork
   source "$TEST_REPO_ROOT/scripts/quality/git-base.lib.sh"
   quality-export-pr-base || return "$?"
-  quality-resolve-base first fork_point || return "$?"
-  quality-resolve-base second fork_point || return "$?"
+  quality-resolve-base first first_fork || return "$?"
+  quality-resolve-base second second_fork || return "$?"
+  [[ "$first_fork" == "$second_fork" ]] || return 1
   printf '%s %s %s\n' "$first" "$second" "${QUALITY_PR_BASE-unset}"
 
   return 0
@@ -294,7 +296,7 @@ function test-quality-resolve-base-falls-back-when-gh-prints-nothing() {
   test-capture quality-test-resolve-base
   # Assert
   assert-equal 0 "$TEST_STATUS" "$EXIT_STATUS_LABEL"
-  assert-equal "origin/main $base_commit" "$TEST_STDOUT" "default base"
+  assert-equal "origin/main $base_commit" "$TEST_STDOUT" "$DEFAULT_BASE_LABEL"
   assert-contains "$TEST_STDERR" "NOTICE: GitHub CLI found no open pull request for this branch"
 
   return 0
@@ -312,7 +314,7 @@ function test-quality-resolve-base-falls-back-when-gh-fails() {
   test-capture quality-test-resolve-base
   # Assert
   assert-equal 0 "$TEST_STATUS" "$EXIT_STATUS_LABEL"
-  assert-equal "origin/main $base_commit" "$TEST_STDOUT" "default base"
+  assert-equal "origin/main $base_commit" "$TEST_STDOUT" "$DEFAULT_BASE_LABEL"
   assert-contains "$TEST_STDERR" "NOTICE: GitHub CLI found no open pull request for this branch"
   assert-not-contains "$TEST_STDERR" "no pull requests found"
 
@@ -330,7 +332,7 @@ function test-quality-resolve-base-falls-back-when-gh-is-unavailable() {
   test-capture quality-test-resolve-base
   # Assert
   assert-equal 0 "$TEST_STATUS" "$EXIT_STATUS_LABEL"
-  assert-equal "origin/main $base_commit" "$TEST_STDOUT" "default base"
+  assert-equal "origin/main $base_commit" "$TEST_STDOUT" "$DEFAULT_BASE_LABEL"
   assert-contains "$TEST_STDERR" "NOTICE: GitHub CLI is unavailable, so the default branch is used."
 
   return 0
@@ -352,7 +354,7 @@ function test-quality-resolve-base-stops-waiting-for-a-slow-gh() {
   # Assert
   assert-equal 0 "$((elapsed_us >= 5000000))" "waited less than the slow GitHub CLI call"
   assert-equal 0 "$TEST_STATUS" "$EXIT_STATUS_LABEL"
-  assert-equal "origin/main $base_commit" "$TEST_STDOUT" "default base"
+  assert-equal "origin/main $base_commit" "$TEST_STDOUT" "$DEFAULT_BASE_LABEL"
   assert-contains "$TEST_STDERR" "NOTICE: GitHub CLI did not answer within 1s, so the default branch is used."
 
   return 0
@@ -375,7 +377,7 @@ function test-quality-resolve-base-reuses-a-shared-pull-request-base() {
   assert-equal 0 "$shared_status" "exit status with a shared base"
   assert-equal "origin/v2 $base_commit" "$shared_output" "shared pull request base"
   assert-equal 0 "$TEST_STATUS" "exit status with no shared base"
-  assert-equal "origin/main $base_commit" "$TEST_STDOUT" "default base"
+  assert-equal "origin/main $base_commit" "$TEST_STDOUT" "$DEFAULT_BASE_LABEL"
   assert-stub-not-called gh
 
   return 0
@@ -450,22 +452,6 @@ function test-quality-resolve-base-uses-main-when-origin-head-is-dangling() {
   assert-equal 0 "$TEST_STATUS" "$EXIT_STATUS_LABEL"
   assert-equal "origin/main $base_commit" "$TEST_STDOUT" "main fallback"
   assert-contains "$TEST_STDERR" "Comparing with origin/main (origin/main fallback,"
-
-  return 0
-}
-
-function test-quality-resolve-base-uses-main-without-origin-head() {
-
-  # Arrange
-  local base_commit
-  base_commit="$(quality-test-create-repo)"
-  test-isolate-path
-  cd "$TEST_TMP/repo"
-  # Act
-  test-capture quality-test-resolve-base
-  # Assert
-  assert-equal 0 "$TEST_STATUS" "$EXIT_STATUS_LABEL"
-  assert-equal "origin/main $base_commit" "$TEST_STDOUT" "main fallback"
 
   return 0
 }

@@ -223,6 +223,13 @@ staged versions. Its rules are:
   `reporting a vulnerability`, `cybersecurity@nhs.net`, `ncsc` and
   `general security enquiries`, ignoring case. These are the policy markers used
   by security readiness on the engineering dashboard.
+- **Namespace:** The `namespace` key in
+  [security-readiness.yaml](../../../scripts/config/security-readiness.yaml) is
+  `nhs` by default. Set it to `other` only for a user or an organisation outside
+  the NHS GitHub enterprise. The check then reports the missing team owner,
+  `cybersecurity@nhs.net` and `ncsc` as warnings, not errors. An effective `*`
+  rule with another valid owner is still required, and every other rule keeps
+  failing. A missing key means `nhs`, and any other value is an error.
 - **Contribution guide:** A tracked `CONTRIBUTING.md` must not be empty.
 - **Document selection:** For the contribution guide and code of conduct, the
   check selects the first tracked file in `.github`, the root, then `docs`.

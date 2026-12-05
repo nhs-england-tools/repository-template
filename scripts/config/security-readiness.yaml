@@ -1,3 +1,9 @@
+# Repository namespace, read by scripts/quality/check-security-readiness.sh.
+# Use "nhs" for an organisation of the NHS GitHub enterprise. Use "other" for a
+# user or an organisation outside it, which turns the NHS-only CODEOWNERS team
+# and SECURITY.md reporting route rules into warnings. Anything else fails.
+namespace: nhs
+
 # Write permissions approved for GitHub Actions jobs, enforced by
 # scripts/quality/check-security-readiness.sh. Each entry lets a job change the
 # repository or its packages, so add one only after a security review.

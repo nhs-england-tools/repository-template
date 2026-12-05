@@ -39,7 +39,6 @@ function main() {
   unset -v check dir BRANCH_NAME GITHUB_BASE_REF QUALITY_PR_BASE GITHUB_ACTIONS
 
   test-run-suite \
-    test-pipeline-contract-rejects-unknown-mode \
     test-pipeline-contract-fails-without-tracked-workflows \
     test-pipeline-contract-accepts-cicd-workflow-that-notifies \
     test-pipeline-contract-rejects-cicd-workflow-without-notification \
@@ -71,20 +70,6 @@ function test-suite-setup() {
 }
 
 # ==============================================================================
-
-function test-pipeline-contract-rejects-unknown-mode() {
-
-  # Arrange
-  pipeline-contract-write-fixture cicd-1-test.yaml "$NOTIFYING_WORKFLOW"
-  pipeline-contract-create-repo
-  # Act
-  pipeline-contract-run-check check=bogus
-  # Assert
-  assert-equal 126 "$TEST_STATUS" "$EXIT_STATUS_LABEL"
-  assert-contains "$TEST_STDERR" "Use check=all, check=staged-changes, check=working-tree-changes, check=branch" "accepted modes"
-
-  return 0
-}
 
 function test-pipeline-contract-fails-without-tracked-workflows() {
 

@@ -18,6 +18,7 @@ source "$(dirname "${BASH_SOURCE[0]}")/../../tests/test.lib.sh"
 
 readonly EXIT_STATUS_LABEL='exit status'
 readonly SELECTION_LABEL='selected and deleted paths'
+readonly CHANGED_CONTENT='changed'
 
 # Run the collector tests.
 function main() {
@@ -73,13 +74,14 @@ function git-files-test-create-repo() {
 #   $3=[optional 'deleted' to also collect deleted paths]
 function git-files-test-collect() {
 
+  local mode="$1" path_filter="$2" collect_deleted="${3:-}"
   local -a selected=() deleted=()
   local path
   source ./scripts/quality/git-files.lib.sh
-  if [[ "${3:-}" == deleted ]]; then
-    quality-collect-git-files selected "$1" "$2" deleted || return "$?"
+  if [[ "$collect_deleted" == deleted ]]; then
+    quality-collect-git-files selected "$mode" "$path_filter" deleted || return "$?"
   else
-    quality-collect-git-files selected "$1" "$2" || return "$?"
+    quality-collect-git-files selected "$mode" "$path_filter" || return "$?"
   fi
   for path in "${selected[@]}"; do
     printf 'selected %q\n' "$path"
@@ -117,8 +119,8 @@ function test-quality-collect-git-files-empty-pathspec-selects-every-path() {
   # Arrange
   git-files-test-create-repo a.md b.txt
   cd "$TEST_TMP/repo"
-  printf 'changed\n' > a.md
-  printf 'changed\n' > b.txt
+  printf '%s\n' "$CHANGED_CONTENT" > a.md
+  printf '%s\n' "$CHANGED_CONTENT" > b.txt
   # Act
   test-capture git-files-test-collect working-tree-changes ''
   # Assert
@@ -136,7 +138,7 @@ function test-quality-collect-git-files-keeps-awkward-names-intact() {
   git-files-test-create-repo "${names[@]}"
   cd "$TEST_TMP/repo"
   for name in "${names[@]}"; do
-    printf 'changed\n' > "./$name"
+    printf '%s\n' "$CHANGED_CONTENT" > "./$name"
   done
   # Act
   test-capture git-files-test-collect working-tree-changes '*.md' deleted
@@ -171,7 +173,7 @@ function test-quality-collect-git-files-staged-changes-skips-a-file-deleted-only
   git-files-test-create-repo docs/a.md docs/b.md
   cd "$TEST_TMP/repo"
   git rm -q --cached docs/a.md
-  printf 'changed\n' > docs/b.md
+  printf '%s\n' "$CHANGED_CONTENT" > docs/b.md
   git add docs/b.md
   # Act
   test-capture git-files-test-collect staged-changes '*.md' deleted
@@ -189,7 +191,7 @@ function test-quality-collect-git-files-working-tree-changes-lists-a-deleted-fil
   git-files-test-create-repo docs/a.md docs/b.md
   cd "$TEST_TMP/repo"
   rm docs/a.md
-  printf 'changed\n' > docs/b.md
+  printf '%s\n' "$CHANGED_CONTENT" > docs/b.md
   # Act
   test-capture git-files-test-collect working-tree-changes '*.md' deleted
   # Assert
@@ -206,7 +208,7 @@ function test-quality-collect-git-files-branch-lists-a-deleted-file() {
   cd "$TEST_TMP/repo"
   git switch -q -c feature
   git rm -q docs/a.md
-  printf 'changed\n' > docs/b.md
+  printf '%s\n' "$CHANGED_CONTENT" > docs/b.md
   git commit -q -am change
   # Act
   BRANCH_NAME=main test-capture git-files-test-collect branch '*.md' deleted

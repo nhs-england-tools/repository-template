@@ -1,0 +1,36 @@
+# Template-owned. Template updates maintain this file. Do not edit it.
+roots:
+  - path: scripts/cicd
+    suites:
+      - scripts/cicd/tests/github-actions.lib.test.sh
+      - scripts/cicd/tests/lifecycle-workflows.test.sh
+      - scripts/cicd/tests/notify-pipeline-status.test.sh
+  - path: scripts/docker
+    suites:
+      - scripts/docker/tests/docker.lib.test.sh
+      - scripts/docker/tests/docker.slow.test.sh
+      - scripts/docker/tests/dockerfile-linter.test.sh
+  - path: scripts/quality
+    suites:
+      - scripts/quality/tests/check-file-format.test.sh
+      - scripts/quality/tests/check-markdown-format.test.sh
+      - scripts/quality/tests/check-markdown-links.test.sh
+      - scripts/quality/tests/check-pipeline-contract.test.sh
+      - scripts/quality/tests/check-security-readiness.test.sh
+      - scripts/quality/tests/check-shell-lint.test.sh
+      - scripts/quality/tests/format-markdown.test.sh
+      - scripts/quality/tests/git-base.test.sh
+      - scripts/quality/tests/git-files.test.sh
+      - scripts/quality/tests/make-lint.test.sh
+      - scripts/quality/tests/quality-gate.test.sh
+      - scripts/quality/tests/scan-secrets-docker.slow.test.sh
+      - scripts/quality/tests/scan-secrets.test.sh
+  - path: scripts/tests
+    suites:
+      - scripts/tests/make-modules.test.sh
+      - scripts/tests/run-test-suites.test.sh
+      - scripts/tests/test.lib.test.sh
+  - path: scripts/toolchain
+    suites:
+      - scripts/toolchain/tests/install-gnu-macos.test.sh
+      - scripts/toolchain/tests/verify-gnu.test.sh

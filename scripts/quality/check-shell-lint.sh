@@ -76,8 +76,8 @@ function main() {
   local rc=0
   local -a files=() graph_files=() make_files=() changed=() deleted=()
   local -a comment_paths=()
-  # shellcheck disable=SC2034
-  local -a dependencies=() callers=()
+  # shellcheck disable=SC2034 # Passed by name to the graph functions.
+  local -a dependencies=() callers=() # NOSONAR
   local tracked_count settings_changed=false ignore_list_changed=false
   quality-collect-git-files graph_files all '*.sh' || return "$?"
   tracked_count=${#graph_files[@]}
@@ -140,6 +140,7 @@ function collect-changed-paths() {
     case $path in
       *.sh) changed_scripts+=("$path") ;;
       *.mk) changed_make_files+=("$path") ;;
+      *) ;;
     esac
   done
   for path in "${gone[@]}"; do
@@ -155,6 +156,7 @@ function collect-changed-paths() {
         # shellcheck disable=SC2034
         ignore_list_changed_flag=true
         ;;
+      *) ;;
     esac
   done
 
@@ -234,8 +236,8 @@ function shell-script-name-pattern() {
 function collect-shell-script-context() {
 
   # shellcheck disable=SC2178
-  local -n result="$1" graph_paths="$2" dependency_graph="$3" caller_graph="$4" || return "$?"
-  local tracked_count="$5"
+  local -n result="$1" graph_paths="$2" || return "$?"
+  local dependency_graph_name="$3" caller_graph_name="$4" tracked_count="$5"
   shift 5
   local -a included=()
   local -A index=()
@@ -248,8 +250,8 @@ function collect-shell-script-context() {
     i="${index["$path"]:-}"
     [[ -z "$i" ]] || included[i]=1
   done
-  add-reachable-nodes included caller_graph || return "$?"
-  add-reachable-nodes included dependency_graph || return "$?"
+  add-reachable-nodes included "$caller_graph_name" || return "$?"
+  add-reachable-nodes included "$dependency_graph_name" || return "$?"
   for ((i = 0; i < tracked_count; i++)); do
     [[ -n "${included[i]:-}" ]] && result+=("${graph_paths[i]}")
   done
@@ -451,15 +453,14 @@ function run-shellcheck-in-docker-all() {
 function run-shellcheck-container() {
 
   local -a args=()
-  while [[ "$1" != -- ]]; do
-    args+=("$1")
-    shift
-  done
-  shift
-  args+=(--)
-  local file
-  for file in "$@"; do
-    args+=("/workdir/$file")
+  local arg paths_started=false
+  for arg in "$@"; do
+    if [[ "$paths_started" == true ]]; then
+      args+=("/workdir/$arg")
+    else
+      args+=("$arg")
+      [[ "$arg" != -- ]] || paths_started=true
+    fi
   done
   local rc=0
   docker run --rm --platform "$DOCKER_PLATFORM" \

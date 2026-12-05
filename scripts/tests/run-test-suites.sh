@@ -7,9 +7,7 @@ set -euo pipefail
 # named '*.test.sh' that is tracked or untracked and not ignored, and a suite
 # that is not executable fails. Paths remain NUL-safe throughout discovery and
 # execution. Suites in submodules or nested repositories are found only when
-# 'dir' points inside them. Loadout-managed directories, such as
-# 'scripts/hooks', are git-ignored here, so their suites belong to the loadout
-# repository.
+# 'dir' points inside them.
 #
 # Usage:
 #   $ [options] ./run-test-suites.sh
@@ -18,6 +16,8 @@ set -euo pipefail
 #   dir=path      # Directory within a Git worktree, relative to the
 #                 # repository's top-level directory or absolute, default is
 #                 # 'scripts'
+#   TEST_OWNER=all|template|repository  # Owner to run, default is 'all'
+#   TEST_TIER=all|fast|slow             # Tier to run, default is 'all'
 #   QUALITY_GATE_RESULT_FILE=path
 #                 # Optional absolute private verdict path supplied by the hook
 #   VERBOSE=true  # Show all the executed commands, default is 'false'
@@ -37,18 +37,203 @@ source "$(dirname "${BASH_SOURCE[0]}")/../cicd/github-actions.lib.sh"
 function main() {
 
   publish-result fail || return 1
-  cd "$(git rev-parse --show-toplevel)" || return 1
+  cd -P "$(git rev-parse --show-toplevel)" || return 1
 
-  local dir=${dir:-scripts}
-  local -a suites=()
+  local dir=${dir:-scripts} owner=${TEST_OWNER:-all} tier=${TEST_TIER:-all}
+  local suite identity root suite_owner suite_tier excluded=0 rc=0
+  local -a suites=() selected=() roots=()
+  # shellcheck disable=SC2034 # Passed by name to suite-identity as its cache.
+  local -A directories=() # NOSONAR
+  case "$owner" in
+    all|template|repository) ;;
+    *) print-diagnostic error "Unknown TEST_OWNER '$owner'. Use all, template or repository."; return 1 ;;
+  esac
+  case "$tier" in
+    all|fast|slow) ;;
+    *) print-diagnostic error "Unknown TEST_TIER '$tier'. Use all, fast or slow."; return 1 ;;
+  esac
+  if [[ "$owner" != all ]]; then
+    load-template-inventory roots || rc=$?
+    if [[ $rc -eq 77 ]]; then
+      publish-result prerequisite || return 1
+      return 77
+    elif [[ $rc -ne 0 ]]; then
+      return "$rc"
+    fi
+  fi
   find-test-suites suites "$dir" || return "$?"
-  if [[ ${#suites[@]} -eq 0 ]]; then
+  if [[ ${#suites[@]} -eq 0 && "$owner" == all && "$tier" == all ]]; then
     print-diagnostic error "No test suites found under '$dir'. Verification did not run. Check discovery with: git -C '$dir' ls-files --cached --others --exclude-standard -- '*.test.sh'"
     return 1
   fi
-  run-test-suites "${suites[@]}" || return "$?"
+  for suite in "${suites[@]}"; do
+    suite_owner=repository
+    if [[ "$owner" != all ]]; then
+      suite-identity identity directories "$suite" || return "$?"
+      for root in "${roots[@]}"; do
+        if [[ "$identity" == "$root/"* ]]; then suite_owner=template; break; fi
+      done
+      [[ "$suite_owner" == "$owner" ]] || continue
+    fi
+    suite_tier=fast
+    [[ "$suite" == *.slow.test.sh ]] && suite_tier=slow
+    if [[ "$tier" != all && "$tier" != "$suite_tier" ]]; then
+      printf 'Other tier: %q\n' "$suite"
+      excluded=$((excluded + 1))
+    else
+      selected+=("$suite")
+    fi
+  done
+  if [[ "$tier" != all ]]; then printf 'Other tier: %s suite(s)\n' "$excluded"; fi
+  if [[ ${#selected[@]} -eq 0 ]]; then
+    if [[ "$owner" == repository && $excluded -eq 0 ]]; then
+      echo "No repository Bash suites found"
+    fi
+    echo "Suites: 0, Passed: 0, Failed: 0"
+  else
+    run-test-suites "${selected[@]}" || return "$?"
+  fi
   publish-result pass || return 1
 
+  return 0
+}
+
+# Parse and validate the template inventory before selecting any suite.
+# Arguments:
+#   $1=[name reference of the root array]
+function load-template-inventory() {
+
+  local roots_name="$1"
+  local manifest=scripts/config/template-tests.yaml tmp tool rc=0
+  # Passed by name to validate-template-inventory.
+  local -a inventory=() # NOSONAR
+  if [[ ! -f "$manifest" || ! -r "$manifest" ]]; then
+    print-diagnostic error "Cannot read template inventory '$manifest'. Restore the template file."
+    return 1
+  fi
+  for tool in yq jq; do
+    if ! command -v "$tool" > /dev/null 2>&1 || ! "$tool" --version > /dev/null 2>&1; then
+      printf 'PREREQUISITE: %s is unavailable. Check with: %s --version\n' "$tool" "$tool" >&2
+      return 77
+    fi
+  done
+  tmp="$(mktemp -d)" || return 1
+  if ! yq -o=json -I=0 '[... | select(tag == "!!map") | keys]' "$manifest" > "$tmp/keys" ||
+    ! jq -se 'length == 1 and (.[0] | type == "array" and all(.[]; length == (unique | length)))' "$tmp/keys" > /dev/null ||
+    ! yq -o=json -I=0 '.' "$manifest" > "$tmp/json" ||
+    ! jq -se '
+      length == 1 and (.[0] |
+        type == "object" and (keys == ["roots"]) and
+        (.roots | type == "array" and length > 0) and
+        all(.roots[];
+          type == "object" and (keys == ["path", "suites"]) and
+          (.path | type == "string" and length > 0 and (contains("\u0000") | not)) and
+          (.suites | type == "array" and all(.[];
+            type == "string" and length > 0 and (contains("\u0000") | not)))) and
+        ([.roots[].path] | length == (unique | length)) and
+        ([.roots[].suites[]] | length > 0 and length == (unique | length)) and
+        all(.roots[]; .path as $root | all(.suites[];
+          startswith($root + "/") and endswith(".test.sh"))))' "$tmp/json" > /dev/null ||
+    ! jq -j '.roots[].path | ., "\u0000"' "$tmp/json" > "$tmp/roots" ||
+    ! jq -j '.roots[].suites[] | ., "\u0000"' "$tmp/json" > "$tmp/suites"; then
+    print-diagnostic error "Invalid template inventory '$manifest'. Check its YAML, roots and suite entries."
+    rc=1
+  else
+    mapfile -d '' -t "$roots_name" < "$tmp/roots"
+    # shellcheck disable=SC2034 # Consumed by name below.
+    mapfile -d '' -t inventory < "$tmp/suites"
+    validate-template-inventory "$roots_name" inventory || rc=$?
+  fi
+  rm -rf "$tmp" || {
+    print-diagnostic error "Cannot remove inventory scratch directory '$tmp'."
+    return 1
+  }
+  return "$rc"
+}
+
+# Verify roots and compare the complete inventory with Git discovery.
+# Arguments:
+#   $1=[name reference of the roots]
+#   $2=[name reference of the inventoried suites]
+function validate-template-inventory() {
+
+  local -n roots_ref="$1" inventory_ref="$2"
+  local root other part path suite rc=0
+  local -a components=() found=() discovered=()
+  local -A expected=() actual=()
+  for root in "${roots_ref[@]}"; do
+    if [[ "$root" != scripts/* || "$root" == */ || "$root" == *//* ]]; then
+      print-diagnostic error "Invalid template root '$root'. Use a directory below scripts/."
+      return 1
+    fi
+    IFS=/ read -r -d '' -a components < <(printf '%s\0' "$root")
+    path=""
+    for part in "${components[@]}"; do
+      path="${path:+$path/}$part"
+      if [[ "$part" == . || "$part" == .. || -L "$path" || ! -d "$path" ]]; then
+        print-diagnostic error "Invalid template root '$root': '$path' must be a real directory without symlinks."
+        return 1
+      fi
+    done
+    for other in "${roots_ref[@]}"; do
+      if [[ "$root" != "$other" && "$root" == "$other/"* ]]; then
+        print-diagnostic error "Overlapping template roots '$root' and '$other'."
+        return 1
+      fi
+    done
+  done
+  for suite in "${inventory_ref[@]}"; do expected["$suite"]=1; done
+  for root in "${roots_ref[@]}"; do
+    found=()
+    find-test-suites found "$root" || return "$?"
+    for suite in "${found[@]}"; do
+      actual["$suite"]=1
+      discovered+=("$suite")
+    done
+  done
+  for suite in "${inventory_ref[@]}"; do
+    if [[ ! ${actual["$suite"]+set} ]]; then
+      print-diagnostic error "Template suite '$suite' is missing or not discoverable. Restore it or update the template inventory."
+      rc=1
+    fi
+  done
+  for root in "${roots_ref[@]}"; do
+    for suite in "${discovered[@]}"; do
+      if [[ "$suite" == "$root/"* && ! ${expected["$suite"]+set} ]]; then
+        print-diagnostic error "Uninventoried suite '$suite' in template root '$root'. Move repository suites to a repository-owned folder."
+        rc=1
+      fi
+    done
+  done
+  return "$rc"
+}
+
+# Resolve a suite to an identity relative to the current worktree. Git reports
+# the directory as the file system stores it, so another spelling on a
+# case-insensitive file system resolves to the same identity. A suite in a
+# nested repository keeps an absolute identity.
+# Arguments:
+#   $1=[name reference of the result]
+#   $2=[name reference of the directory identity cache]
+#   $3=[suite path]
+function suite-identity() {
+
+  local -n result_identity="$1" directory_cache="$2"
+  local suite="$3" directory toplevel prefix
+  directory="${suite%/*}"
+  if [[ ! ${directory_cache["$directory"]+set} ]]; then
+    toplevel="$(git -C "$directory" rev-parse --show-toplevel && printf /)" || return 1
+    prefix="$(git -C "$directory" rev-parse --show-prefix && printf /)" || return 1
+    toplevel="${toplevel%$'\n/'}"
+    prefix="${prefix%$'\n/'}"
+    if [[ "$toplevel" == "$PWD" ]]; then
+      directory_cache["$directory"]="$prefix"
+    else
+      directory_cache["$directory"]="$toplevel/$prefix"
+    fi
+  fi
+  # shellcheck disable=SC2034 # Writes the caller's result through a nameref.
+  result_identity="${directory_cache["$directory"]}${suite##*/}"
   return 0
 }
 
@@ -132,7 +317,8 @@ function run-test-suites() {
   for suite in "${paths[@]}"; do
     # 'env' keeps the runner's own variables out of the suite and reports a
     # suite that cannot run as 126
-    env -u dir -u suites -u QUALITY_GATE_RESULT_FILE "$suite" > "$logs/$i.log" 2>&1 < /dev/null &
+    env -u dir -u suites -u TEST_OWNER -u TEST_TIER \
+      -u QUALITY_GATE_RESULT_FILE "$suite" > "$logs/$i.log" 2>&1 < /dev/null &
     pids+=("$!")
     i=$((i + 1))
   done
@@ -186,7 +372,7 @@ function run-test-suites() {
       echo "  - $reason"
     done
     if [[ $failed -eq 0 ]]; then
-      printf 'PREREQUISITE: %s suite(s) could not complete because prerequisites are unavailable. Verification remains unknown. Review the detailed diagnostics above and rerun: dir=%q bash scripts/tests/run-test-suites.sh\n' "$unavailable" "${dir:-scripts}"
+      printf 'PREREQUISITE: %s suite(s) could not complete because prerequisites are unavailable. Verification remains unknown. Review the detailed diagnostics above and rerun: TEST_OWNER=%q TEST_TIER=%q dir=%q bash scripts/tests/run-test-suites.sh\n' "$unavailable" "${TEST_OWNER:-all}" "${TEST_TIER:-all}" "${dir:-scripts}"
       publish-result prerequisite || return 1
       return 77
     fi

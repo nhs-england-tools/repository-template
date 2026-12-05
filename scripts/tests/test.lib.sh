@@ -218,13 +218,13 @@ function _test-report() {
 #   $2=[name of the test function]
 function _test-run-job() {
 
-  local i="$1" rc started=$EPOCHREALTIME
+  local i="$1" test_function="$2" rc started=$EPOCHREALTIME
   # A plain statement, as errexit is ignored inside a command that is part of a
   # '||' list
   set +e
-  ( _test-run-isolated "$2" ) > "$SUITE_TMP/.test-$i.log" 2>&1 < /dev/null 3>&-
+  ( _test-run-isolated "$test_function" ) > "$SUITE_TMP/.test-$i.log" 2>&1 < /dev/null 3>&-
   rc=$?
-  [[ -z "${TEST_PROFILE:-}" ]] || echo "$started $EPOCHREALTIME $2" >> "$TEST_PROFILE"
+  [[ -z "${TEST_PROFILE:-}" ]] || echo "$started $EPOCHREALTIME $test_function" >> "$TEST_PROFILE"
   echo "$i" >&3
   exit "$rc"
 }

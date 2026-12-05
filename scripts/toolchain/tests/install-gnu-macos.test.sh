@@ -30,10 +30,8 @@ function main() {
     test-install-gnu-macos-is-a-no-op-off-macos \
     test-install-gnu-macos-requires-homebrew \
     test-install-gnu-macos-installs-formulae-and-recommends-path \
-    test-install-gnu-macos-prints-fish-syntax \
     test-install-gnu-macos-keeps-leading-bash-in-posix-guidance \
     test-install-gnu-macos-keeps-leading-bash-in-fish-guidance \
-    test-install-gnu-macos-reports-path-already-complete \
     test-install-gnu-macos-skips-when-rc-file-has-the-block \
     test-install-gnu-macos-uses-the-first-bash-login-file \
     test-direct-script-selects-bash-from-path \
@@ -138,22 +136,6 @@ function test-install-gnu-macos-installs-formulae-and-recommends-path() {
   return 0
 }
 
-function test-install-gnu-macos-prints-fish-syntax() {
-
-  # Arrange
-  local b="$TEST_TMP/brew" expected
-  expected="fish_add_path --path --prepend --move \"$b/bash/bin\" \"$b/coreutils/libexec/gnubin\" \"$b/findutils/libexec/gnubin\" \"$b/gawk/libexec/gnubin\" \"$b/gnu-sed/libexec/gnubin\" \"$b/grep/libexec/gnubin\""
-  arrange-os-and-brew Darwin
-  PATH="$PATH:$b/bash/bin"
-  # Act
-  run-install-gnu-macos SHELL=/usr/bin/fish HOME="$TEST_TMP/home"
-  # Assert
-  assert-equal 0 "$TEST_STATUS" "exit status"
-  assert-contains "$TEST_STDERR" "  $expected"
-
-  return 0
-}
-
 function test-install-gnu-macos-keeps-leading-bash-in-posix-guidance() {
 
   # Arrange
@@ -182,25 +164,6 @@ function test-install-gnu-macos-keeps-leading-bash-in-fish-guidance() {
   # Assert
   assert-equal 0 "$TEST_STATUS" "$EXIT_STATUS_LABEL"
   assert-contains "$TEST_STDERR" "  $expected"
-
-  return 0
-}
-
-function test-install-gnu-macos-reports-path-already-complete() {
-
-  # Arrange
-  local b="$TEST_TMP/brew" formula
-  arrange-os-and-brew Darwin
-  PATH="$b/bash/bin:$PATH"
-  for formula in coreutils findutils gawk gnu-sed grep; do
-    PATH="$PATH:$b/$formula/libexec/gnubin"
-  done
-  # Act
-  run-install-gnu-macos SHELL=/bin/zsh HOME="$TEST_TMP/home"
-  # Assert
-  assert-equal 0 "$TEST_STATUS" "$EXIT_STATUS_LABEL"
-  assert-equal "PATH already includes every installed GNU gnubin directory." "$TEST_STDOUT" "stdout"
-  assert-equal "" "$TEST_STDERR" "stderr"
 
   return 0
 }

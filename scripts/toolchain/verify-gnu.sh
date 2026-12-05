@@ -245,10 +245,9 @@ function version-ge() {
   [[ ${#right[@]} -gt ${max} ]] && max=${#right[@]}
 
   for ((i = 0; i < max; i++)); do
-    local l=${left[i]:-0} r=${right[i]:-0}
-    if ((10#${l:-0} > 10#${r:-0})); then
+    if ((10#${left[i]:-0} > 10#${right[i]:-0})); then
       return 0
-    elif ((10#${l:-0} < 10#${r:-0})); then
+    elif ((10#${left[i]:-0} < 10#${right[i]:-0})); then
       return 1
     fi
   done

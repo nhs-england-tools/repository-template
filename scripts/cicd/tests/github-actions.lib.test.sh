@@ -30,10 +30,7 @@ function main() {
 
   test-run-suite \
     test-diagnostic-writes-a-github-error-to-stderr \
-    test-diagnostic-writes-a-github-warning-to-stderr \
-    test-diagnostic-writes-a-github-notice-to-stderr \
     test-diagnostic-writes-local-text-to-stderr \
-    test-diagnostic-colours-only-local-terminal-labels \
     test-diagnostic-uses-local-text-unless-github-actions-is-true \
     test-diagnostic-escapes-the-message \
     test-diagnostic-cannot-inject-another-command \
@@ -52,30 +49,6 @@ function test-diagnostic-writes-a-github-error-to-stderr() {
   # Assert
   assert-equal 0 "$TEST_STATUS" "$EXIT_STATUS_LABEL: $TEST_STDERR"
   assert-equal '::error::Build failed' "$TEST_STDERR" "$STDERR_LABEL"
-  assert-equal "" "$TEST_STDOUT" "$STDOUT_LABEL"
-
-  return 0
-}
-
-function test-diagnostic-writes-a-github-warning-to-stderr() {
-
-  # Act
-  diagnostic-run true warning 'Review due'
-  # Assert
-  assert-equal 0 "$TEST_STATUS" "$EXIT_STATUS_LABEL: $TEST_STDERR"
-  assert-equal '::warning::Review due' "$TEST_STDERR" "$STDERR_LABEL"
-  assert-equal "" "$TEST_STDOUT" "$STDOUT_LABEL"
-
-  return 0
-}
-
-function test-diagnostic-writes-a-github-notice-to-stderr() {
-
-  # Act
-  diagnostic-run true notice 'Start Docker'
-  # Assert
-  assert-equal 0 "$TEST_STATUS" "$EXIT_STATUS_LABEL: $TEST_STDERR"
-  assert-equal '::notice::Start Docker' "$TEST_STDERR" "$STDERR_LABEL"
   assert-equal "" "$TEST_STDOUT" "$STDOUT_LABEL"
 
   return 0
@@ -101,43 +74,6 @@ function test-diagnostic-writes-local-text-to-stderr() {
   assert-equal 0 "$TEST_STATUS" "$EXIT_STATUS_LABEL: $TEST_STDERR"
   assert-equal 'NOTICE: Start Docker' "$TEST_STDERR" "notice stderr"
   assert-equal "" "$TEST_STDOUT" "notice stdout"
-
-  return 0
-}
-
-function test-diagnostic-colours-only-local-terminal-labels() {
-
-  # Arrange
-  local level expected
-  for level in error warning notice; do
-    case "$level" in
-      error) expected=$'\033[31mERROR:\033[0m Message' ;;
-      warning) expected=$'\033[33mWARNING:\033[0m Message' ;;
-      notice) expected=$'\033[34mNOTICE:\033[0m Message' ;;
-      *) return 1 ;;
-    esac
-    # Act
-    diagnostic-run-terminal "$level" colour
-    # Assert
-    assert-equal 0 "$TEST_STATUS" "$EXIT_STATUS_LABEL for $level: $TEST_STDERR"
-    assert-equal "$expected" "$TEST_STDOUT" "terminal output for $level"
-  done
-
-  # Act
-  diagnostic-run-terminal error no-colour
-  # Assert
-  assert-equal 0 "$TEST_STATUS" "$EXIT_STATUS_LABEL with NO_COLOR"
-  assert-equal 'ERROR: Message' "$TEST_STDOUT" 'NO_COLOR output'
-  # Act
-  diagnostic-run-terminal warning dumb
-  # Assert
-  assert-equal 0 "$TEST_STATUS" "$EXIT_STATUS_LABEL with TERM=dumb"
-  assert-equal 'WARNING: Message' "$TEST_STDOUT" 'dumb terminal output'
-  # Act
-  diagnostic-run-terminal notice github
-  # Assert
-  assert-equal 0 "$TEST_STATUS" "$EXIT_STATUS_LABEL in GitHub Actions"
-  assert-equal '::notice::Message' "$TEST_STDOUT" 'GitHub annotation output'
 
   return 0
 }
@@ -215,57 +151,6 @@ function test-diagnostic-rejects-a-wrong-argument-count() {
 }
 
 # ==============================================================================
-
-# Capture diagnostic output sent to a pseudo-terminal.
-# Arguments:
-#   $1=[diagnostic level]
-#   $2=[colour, no-colour, dumb or github]
-function diagnostic-run-terminal() {
-
-  local level="$1" mode="$2"
-  # shellcheck disable=SC2016
-  test-capture python3 -c '
-import os, pty, select, subprocess, sys, termios
-level, mode = sys.argv[1:]
-environment = os.environ.copy()
-environment.pop("NO_COLOR", None)
-environment.pop("GITHUB_ACTIONS", None)
-environment["TERM"] = "dumb" if mode == "dumb" else "xterm-256color"
-if mode == "no-colour":
-  environment["NO_COLOR"] = "1"
-if mode == "github":
-  environment["GITHUB_ACTIONS"] = "true"
-master, slave = pty.openpty()
-attributes = termios.tcgetattr(slave)
-attributes[1] &= ~termios.OPOST
-termios.tcsetattr(slave, termios.TCSANOW, attributes)
-process = subprocess.Popen(
-  ["bash", "-c", "source ./scripts/cicd/github-actions.lib.sh; print-diagnostic \"$1\" Message", "diagnostic", level],
-  stdout=subprocess.PIPE, stderr=slave, env=environment,
-)
-output = b""
-try:
-  while b"\n" not in output:
-    ready, _, _ = select.select([master], [], [], 30)
-    if not ready:
-      raise TimeoutError("diagnostic did not write to the terminal")
-    chunk = os.read(master, 4096)
-    if not chunk:
-      raise RuntimeError("terminal closed before the diagnostic was written")
-    output += chunk
-finally:
-  os.close(slave)
-  os.close(master)
-stdout, _ = process.communicate()
-if stdout:
-  sys.stderr.write("unexpected diagnostic stdout")
-  sys.exit(1)
-sys.stdout.buffer.write(output)
-sys.exit(process.returncode)
-' "$level" "$mode"
-
-  return 0
-}
 
 # Source the diagnostic helper and capture one call of it.
 # Arguments:

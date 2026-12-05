@@ -221,11 +221,11 @@ test: orders-test
 
 The `test` commands then run:
 
-| Command                                                        | Runs                                                       |
-| -------------------------------------------------------------- | ---------------------------------------------------------- |
-| `make test` in the repository root                             | `billing-test`, `orders-test`, then the root `test` recipe |
-| `make -C services/orders test`                                 | `orders-test`                                              |
-| `make -f services/orders/Makefile test` in the repository root | `orders-test`                                              |
+| Command                                                        | Runs                                                                  |
+| -------------------------------------------------------------- | --------------------------------------------------------------------- |
+| `make test` in the repository root                             | Both service targets and the fast template and repository Bash leaves |
+| `make -C services/orders test`                                 | `orders-test`                                                         |
+| `make -f services/orders/Makefile test` in the repository root | `orders-test`                                                         |
 
 Run a service Makefile with `make -C services/orders <target>`, or with
 `make <target>` from inside `services/orders`. The `$(SERVICE_DIR)` prefix also
@@ -365,29 +365,31 @@ Implement the project recipes and configure dependency installation, artefact
 transfer, credentials and environments where needed. The second build job
 remains an example for projects with another artefact.
 
-| Target                                        | Template default                                                  | Project or module responsibility                                              |
-| --------------------------------------------- | ----------------------------------------------------------------- | ----------------------------------------------------------------------------- |
-| `config`                                      | Installs shared tools, hooks and pinned helper images.            | Add independent setup with a `config::` rule when needed.                     |
-| `env`                                         | Placeholder for project environment setup.                        | Create or validate the language environment.                                  |
-| `setup`                                       | Optional convenience target, not a core requirement.              | Compose `config` and `deps` for one-command onboarding.                       |
-| `deps`                                        | Placeholder for project dependencies.                             | Install or synchronise locked application dependencies.                       |
-| `deps-prod`                                   | Optional. No core default.                                        | Install only production dependencies when they differ from development deps.  |
-| `deps-update`                                 | Optional. No core default.                                        | Update dependencies and their lock files explicitly.                          |
-| `format`                                      | Formats Markdown files.                                           | Add language formatters as prerequisites.                                     |
-| `lint`                                        | Runs common file, Markdown, shell and workflow checks.            | Add language or domain linters as prerequisites.                              |
-| `typecheck`                                   | Placeholder for project type checking.                            | Add the selected static type checker.                                         |
-| `test`                                        | Fast development feedback. Template suites run here               | Add fast project/system tests, such as unit tests                             |
-| `test-unit` / `test-integration` / `test-all` | Optional. No core default.                                        | Add slower integration and end-to-end tiers as separate targets.              |
-| `check`                                       | Runs `format`, `lint`, `typecheck` and `test`.                    | Extend component targets. Keep ordered aggregate semantics stable.            |
-| `build`                                       | Placeholder for project artefact creation.                        | Build the package, binary, image or other artefact.                           |
-| `run`                                         | Optional. No core default.                                        | Run the application in the foreground for local development.                  |
-| `up` / `down`                                 | Optional. No core default.                                        | Start and stop an application or dependency stack.                            |
-| `start` / `stop`                              | Optional. No core default.                                        | Start and stop a background service, managing only project-owned resources.   |
-| `status` / `logs`                             | Optional. No core default.                                        | Inspect service state and view its logs.                                      |
-| `install` / `uninstall`                       | Optional when shipping an installable package or command.         | Install and safely reverse that installation.                                 |
-| `publish`                                     | Placeholder for publishing.                                       | Add publishing only when the project defines a release process.               |
-| `deploy`                                      | Placeholder for deployment.                                       | Add deployment only when the project defines an environment and release flow. |
-| `clean`                                       | Previews ignored-file cleanup and removes Docker build artefacts. | Add project-owned cleanup with a `clean::` rule when needed.                  |
+| Target                  | Template default                                                  | Project or module responsibility                                              |
+| ----------------------- | ----------------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| `config`                | Installs shared tools, hooks and pinned helper images.            | Add independent setup with a `config::` rule when needed.                     |
+| `env`                   | Placeholder for project environment setup.                        | Create or validate the language environment.                                  |
+| `setup`                 | Optional convenience target, not a core requirement.              | Compose `config` and `deps` for one-command onboarding.                       |
+| `deps`                  | Placeholder for project dependencies.                             | Install or synchronise locked application dependencies.                       |
+| `deps-prod`             | Optional. No core default.                                        | Install only production dependencies when they differ from development deps.  |
+| `deps-update`           | Optional. No core default.                                        | Update dependencies and their lock files explicitly.                          |
+| `format`                | Formats Markdown files.                                           | Add language formatters as prerequisites.                                     |
+| `lint`                  | Runs common file, Markdown, shell and workflow checks.            | Add language or domain linters as prerequisites.                              |
+| `typecheck`             | Placeholder for project type checking.                            | Add the selected static type checker.                                         |
+| `test`                  | Runs fast template and repository Bash suites.                    | Attach independent fast project tests as prerequisites.                       |
+| `test-slow`             | Runs slow template and repository Bash suites.                    | Attach independent slow project tests as prerequisites.                       |
+| `test-all`              | Runs both aggregates. All test aggregates keep going on failure.  | Register independent targets with `test` or `test-slow`.                      |
+| `test-quality-gate`     | Runs `test` for the Stop hook and publishes one verdict.          | Attach tests to `test`, not to this target.                                   |
+| `check`                 | Runs `format`, `lint`, `typecheck` and `test`.                    | Extend component targets. Keep ordered aggregate semantics stable.            |
+| `build`                 | Placeholder for project artefact creation.                        | Build the package, binary, image or other artefact.                           |
+| `run`                   | Optional. No core default.                                        | Run the application in the foreground for local development.                  |
+| `up` / `down`           | Optional. No core default.                                        | Start and stop an application or dependency stack.                            |
+| `start` / `stop`        | Optional. No core default.                                        | Start and stop a background service, managing only project-owned resources.   |
+| `status` / `logs`       | Optional. No core default.                                        | Inspect service state and view its logs.                                      |
+| `install` / `uninstall` | Optional when shipping an installable package or command.         | Install and safely reverse that installation.                                 |
+| `publish`               | Placeholder for publishing.                                       | Add publishing only when the project defines a release process.               |
+| `deploy`                | Placeholder for deployment.                                       | Add deployment only when the project defines an environment and release flow. |
+| `clean`                 | Previews ignored-file cleanup and removes Docker build artefacts. | Add project-owned cleanup with a `clean::` rule when needed.                  |
 
 For an ordered aggregate such as `check`, prefer a recipe that invokes each root
 target in sequence:
@@ -445,6 +447,66 @@ prefix. For example, an Orders module might add `test: orders-test` and
 tools internally. The public target then describes the capability's domain owner
 and can stay stable if its implementation technology changes. Separate domain
 modules can each add prerequisites to a root target such as `test`.
+
+The template's `scripts/tests/tests.mk` adds the Bash leaves to `test` and
+`test-slow`. Put repository extensions in repository-owned modules, not inside
+template roots or on the Bash leaves. For example:
+
+```makefile
+test: python-test
+test-slow: python-e2e-test
+```
+
+`make test`, `make test-slow` and `make test-all` keep going after a failure, so
+an independent failure does not prevent other registered targets starting. A
+target with a failed prerequisite cannot run, a failing recipe cannot continue
+its remaining commands, and an interruption can stop the run. The Make result is
+a failure when a selected suite is unavailable or fails. For the Stop hook,
+`make test-quality-gate` runs the same fast targets and reports a result as
+prerequisite-only when Bash suites lack prerequisites and nothing else failed.
+For individual owner and tier commands, see
+[Write and run Bash tests](Write_and_run_Bash_tests.md#run-and-debug-suites-).
+
+To extend template functionality, put scripts, tests and a module in a
+repository-owned directory such as `scripts/lambda/`. Source the public
+`scripts/docker/docker.lib.sh` library and `../../tests/test.lib.sh`, rather
+than editing template files. Avoid the template roots listed in
+[template-tests.yaml](../../../scripts/config/template-tests.yaml). Propose
+needed template changes upstream and record approved local exceptions in the
+pull request.
+
+For example:
+
+```text
+scripts/lambda/
+  build-image.sh
+  publish-image.sh
+  deploy-function.sh
+  lambda.mk
+  tests/build-image.test.sh
+  tests/publish-image.test.sh
+  tests/deploy-function.test.sh
+  tests/build-image.slow.test.sh
+```
+
+The separate `build-image.sh`, `publish-image.sh` and `deploy-function.sh`
+scripts can assemble a Lambda-compatible image for its configured architecture,
+push it to ECR and record the immutable digest, then deploy that digest to an
+existing function and wait for the update result. Report push and update
+failures. A repository module composes the lifecycle:
+
+```makefile
+build: lambda-build
+publish: lambda-publish
+deploy: lambda-deploy
+```
+
+Fast suites in `scripts/lambda/tests/` stub Docker and AWS calls. A
+`build-image.slow.test.sh` suite can build a fixture image and invoke its
+handler locally with the Lambda Runtime Interface Emulator. It needs Docker, not
+cloud credentials or writes. Publishing and deployment are explicit actions,
+never test prerequisites. Function code stays outside `scripts/`. A template
+update of `scripts/docker/` leaves `scripts/lambda/` untouched.
 
 Database operations should follow the same ownership rule. Use a domain name
 such as `orders-migrate` when a migration belongs to that bounded context, or a
@@ -596,7 +658,7 @@ Run Bash script from a terminal, bear in mind that executing a script creates a
 child operating system process:
 
 ```shell
-# Environment variable has to be exported to be passed to a child process, DO NOT use this pattern
+# Exporting passes the variable to every later child process, DO NOT use this pattern for a single call
 export foo=bar
 scripts/a-shell-script
 ```
@@ -610,6 +672,22 @@ foo=bar \
 baz=qux \
   scripts/a-shell-script
 ```
+
+Choose the form by the scope the variable needs. Prefer Bash built-ins, and use
+`env` only where Bash cannot express that scope:
+
+| Scope                                               | Use                         | Example                                                                            |
+| --------------------------------------------------- | --------------------------- | ---------------------------------------------------------------------------------- |
+| One command, function or script                     | `VAR=value` prefix          | `check=all ./scripts/quality/check-file-format.sh`                                 |
+| The rest of the script, function or Make recipe     | `unset -v VAR`              | `unset -v QUALITY_GATE_RESULT_FILE` in [tests.mk](../../../scripts/tests/tests.mk) |
+| Every later child process                           | `export VAR=value`          | `export LC_ALL=C` in [test.lib.sh](../../../scripts/tests/test.lib.sh)             |
+| Remove a variable for one child process only        | `env -u VAR command`        | `env -u GIT_GLOB_PATHSPECS git ls-files`                                           |
+| Start one child process with an empty environment   | `env -i PATH="$PATH" ...`   | Hermetic toolchain tests                                                           |
+| A program started by a wrapper that takes a command | `wrapper env VAR=value ...` | `test-capture env FORCE_USE_DOCKER=true ./scripts/...`                             |
+
+For the wrapper case, `env` keeps the assignment next to the program that
+receives it. A Bash function called through a wrapper runs in the same shell, so
+use the prefix form there, for example `dir=. test-capture docker-build`.
 
 By convention we use uppercase variables for global settings that you would
 ordinarily associate with environment variables. We use lower-case variables as

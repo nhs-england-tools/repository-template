@@ -121,8 +121,9 @@ function get-gitleaks-args() {
       # HEAD but not from the base branch. This keeps the scan scoped to the
       # work in progress and does not fail on secrets that live only on
       # unrelated branches another developer may have pushed.
-      # shellcheck disable=SC2034
-      local base_ref fork_point
+      local base_ref
+      # shellcheck disable=SC2034 # Filled by quality-resolve-base by name.
+      local fork_point # NOSONAR
       quality-resolve-base base_ref fork_point || return "$?"
       result=(detect --source "$dir" --verbose --redact --log-opts "${base_ref}..HEAD")
       ;;

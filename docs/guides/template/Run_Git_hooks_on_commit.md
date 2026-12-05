@@ -59,6 +59,7 @@ The same target runs after pipeline contract in commit-stage CI. See
 offline rules and the security readiness checks on the engineering dashboard
 that require remote state.
 
-The last hook, `test`, runs `make test`. It needs the same prerequisites as the
-tests, for example a running Docker. The agent quality gate is separate, see
+The last hook, `test`, runs `make test`, the fast test tier. It needs the same
+tools as those tests. Suites that need a running Docker daemon are slow and run
+with `make test-slow`, not on commit. The agent quality gate is separate, see
 [Run the quality gate when the agent stops](Run_quality_gate_on_agent_stop.md).

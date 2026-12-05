@@ -192,7 +192,7 @@ while `latest` moves with every build.
     [OCI image specification](https://github.com/opencontainers/image-spec/blob/main/annotations.md),
     appended to every `Dockerfile.effective`
 - Test suite
-  - [`docker.test.sh`](../../../scripts/docker/tests/docker.test.sh):
+  - [`docker.slow.test.sh`](../../../scripts/docker/tests/docker.slow.test.sh):
     Integration tests that need a Docker daemon
   - [`docker.lib.test.sh`](../../../scripts/docker/tests/docker.lib.test.sh):
     Unit tests for the library, with `docker` stubbed

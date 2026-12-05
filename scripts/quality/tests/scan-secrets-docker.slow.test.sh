@@ -7,7 +7,7 @@ set -euo pipefail
 # Scratch repositories contain only synthetic findings, never credentials.
 #
 # Usage:
-#   $ ./scripts/quality/tests/scan-secrets-docker.test.sh
+#   $ ./scripts/quality/tests/scan-secrets-docker.slow.test.sh
 #
 # Options:
 #   VERBOSE=true

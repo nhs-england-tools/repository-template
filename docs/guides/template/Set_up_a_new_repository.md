@@ -47,10 +47,10 @@ Make these changes on a branch for the initial setup pull request:
 
 1. Replace template URLs and support links in the
    [root README](../../../README.md) and
-   [issue forms](../../../.github/ISSUE_TEMPLATE/).
-   Update the README with the project's configuration and contribution workflow,
-   and tailor the [contributing guide](../../../.github/CONTRIBUTING.md) to
-   cover setup, tests, review rules and releases.
+   [issue forms](../../../.github/ISSUE_TEMPLATE/). Update the README with the
+   project's configuration and contribution workflow, and tailor the
+   [contributing guide](../../../.github/CONTRIBUTING.md) to cover setup, tests,
+   review rules and releases.
 2. Confirm reporting routes with the relevant owners. In the
    [Code of Conduct](../../../.github/CODE_OF_CONDUCT.md), set a monitored
    private route, an alternative for conflicts of interest and the approved
@@ -118,10 +118,10 @@ Make these changes on a branch for the initial setup pull request:
 7. Implement every TODO-marked recipe in the [Makefile](../../../Makefile)
    without renaming its targets. Extend `format` with project formatters, `lint`
    with project checks and `test` with fast project and system tests, such as
-   unit tests. Keep the existing formatting, checks and Bash tests. Add project
-   type checking to `typecheck`. Keep slower test tiers separate, and keep
-   `check` running the project's format, lint, type and quick-feedback test
-   targets. Follow
+   unit tests. Keep the existing formatting, checks and Bash tests. Attach fast
+   tests to `test` and slower tests to `test-slow` from repository Make modules.
+   Add project type checking to `typecheck`, and keep `check` running the
+   project's format, lint, type and quick-feedback test targets. Follow
    [Use Bash and Make](Use_Bash_and_Make.md#compose-with-root-lifecycle-targets)
    for target composition patterns. Run `make help` to inspect the available
    targets.
@@ -134,10 +134,10 @@ Make these changes on a branch for the initial setup pull request:
    Engineering Admins. Set `SONAR_TOKEN` as an Actions and Dependabot secret and
    `SONAR_ORGANISATION_KEY` and `SONAR_PROJECT_KEY` as variables.
 10. [Configure pipeline notifications](Configure_pipeline_notifications.md) for
-    the team's Microsoft Teams channels, so the team is told when `main`
-    breaks, when it is green again, and when a release is published or
-    deployed. Follow the guide's Power Automate setup, card mapping, co-owner
-    and delivery verification steps. As the guide recommends, set
+    the team's Microsoft Teams channels, so the team is told when `main` breaks,
+    when it is green again, and when a release is published or deployed. Follow
+    the guide's Power Automate setup, card mapping, co-owner and delivery
+    verification steps. As the guide recommends, set
     `TEAMS_NOTIFICATION_ALERTS_WEBHOOK_URL` for failures and recoveries and
     `TEAMS_NOTIFICATION_UPDATES_WEBHOOK_URL` for routine release updates, each
     pointing to its own channel. For a single channel, set only the alerts
