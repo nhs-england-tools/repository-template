@@ -4,9 +4,9 @@ roots:
     suites:
       - scripts/cicd/tests/check-pull-request-title.test.sh
       - scripts/cicd/tests/github-actions.lib.test.sh
-      - scripts/cicd/tests/import-signing-key.test.sh
       - scripts/cicd/tests/lifecycle-workflows.test.sh
       - scripts/cicd/tests/notify-pipeline-status.test.sh
+      - scripts/cicd/tests/release-api-commit.test.sh
       - scripts/cicd/tests/release-breaking-notes.test.sh
   - path: scripts/docker
     suites:
