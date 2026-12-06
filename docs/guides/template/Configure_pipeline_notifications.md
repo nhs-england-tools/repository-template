@@ -38,8 +38,8 @@ The template's notification jobs report these events:
 - Pushes to `main` report failures and recovery after a broken streak. A failure
   asks the team to stop merging. A routine passing run does not send a message.
   Pull request runs do not send these trunk notifications.
-- The publish workflow reports failures and successful publication after a pull
-  request is merged.
+- When enabled, the publish workflow reports failures and successful publication
+  after a pull request is merged.
 - The deploy workflow reports failures and successful deployments.
 
 A cancelled workflow does not notify. A failed or cancelled job can produce a
@@ -227,9 +227,12 @@ not run on pull request events.
 ## Verify pipeline delivery ✅
 
 Use the next expected notification from a normal pipeline run. A routine passing
-push to `main` is intentionally silent. A successful publish or deploy run is
-suitable when that operation is already planned. Do not publish, deploy or break
-`main` just to test notifications. Use the direct webhook test first.
+push to `main` is intentionally silent. Publishing is disabled by default, so it
+does not send notifications unless enabled in the
+[repository setup guide](Set_up_a_new_repository.md#tailor-the-repository-). A
+successful publish or deploy run is suitable when that operation is already
+planned. Do not publish, deploy or break `main` just to test notifications. Use
+the direct webhook test first.
 
 In GitHub Actions, open the run and its notification job. Check the pipeline
 message in the step summary, then confirm that the **Notify Microsoft Teams**
@@ -276,7 +279,8 @@ each flow only when no other repository relies on it.
   repository. With only the updates secret, all messages go to that channel.
 - **The delivery step is skipped:** check whether a notification was needed.
   Routine trunk success, cancelled workflows and older superseded trunk runs do
-  not notify. Publish and deploy have their own calling-job conditions.
+  not notify. Publish does not notify when it is disabled. Publish and deploy
+  have their own calling-job conditions.
 - **The pipeline passes but delivery fails:** open the delivery step's logs and
   the flow's run history. The delivery step deliberately continues on error.
   Check the webhook, connection and GitHub API error before retrying. Redact

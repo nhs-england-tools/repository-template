@@ -135,9 +135,20 @@ Make these changes on a branch for the initial setup pull request:
    Engineering Admins.
 10. [Configure pipeline notifications](Configure_pipeline_notifications.md) for
     the team's Microsoft Teams channels, so the team is told when `main` breaks,
-    when it is green again, and when a release is published or deployed. Follow
-    the guide for destination choice, setup, ownership and delivery
-    verification.
+    when it is green again, and when an enabled release is published or
+    deployed. Follow the guide for destination choice, setup, ownership and
+    delivery verification.
+11. Decide whether to enable automatic GitHub releases. Publishing is disabled
+    when the Actions variable `ENABLE_GITHUB_RELEASES` is unset or not `true`.
+    To enable it, go to **Settings > Secrets and variables > Actions >
+    Variables**, add the repository variable `ENABLE_GITHUB_RELEASES` and set
+    its value to `true`. Check whether an organisation variable of the same name
+    is already available to the repository. When enabled, each pull request
+    merged into `main` creates a release and runs `make publish`. Tailor the
+    publishing placeholder before relying on it. Direct pushes to `main` do not
+    create releases. To disable publishing again, remove the variable or set it
+    to `false`, taking any organisation variable into account. When publishing
+    is disabled, the manual deploy workflow still requires an existing tag.
 
 You are ready to verify when the setup branch contains the project's updated
 documentation, policies, Make targets and dependency decisions, and the required
@@ -164,11 +175,11 @@ the pull request.
 5. Follow the
    [notification verification steps](Configure_pipeline_notifications.md#verify-pipeline-delivery-).
    Record the direct webhook test in the setup pull request. Then observe the
-   next expected pipeline card in each configured channel. Merging the setup
-   pull request starts the publish workflow, so this card often arrives after
-   the merge. Add that evidence to the issue. An accepted webhook request alone
-   does not prove pipeline delivery. Do not manufacture a failure, publish or
-   deploy to produce a notification.
+   next expected pipeline card in each configured channel. If publishing is
+   enabled, merging the setup pull request starts the publish workflow, so this
+   card often arrives after the merge. Add that evidence to the issue. An
+   accepted webhook request alone does not prove pipeline delivery. Do not
+   manufacture a failure, publish or deploy to produce a notification.
 6. Add the setup pull request link to the issue. Record the other evidence in
    the pull request without secrets or sensitive settings. Keep the issue open
    until the project maintainer and the relevant security or policy owner have

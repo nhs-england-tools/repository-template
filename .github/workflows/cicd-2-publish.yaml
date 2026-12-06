@@ -14,7 +14,7 @@ jobs:
     runs-on: ubuntu-26.04
     permissions:
       contents: read
-    if: github.event.pull_request.merged == true
+    if: github.event.pull_request.merged == true && vars.ENABLE_GITHUB_RELEASES == 'true'
     timeout-minutes: 1
     outputs:
       build_datetime_london: ${{ steps.variables.outputs.build_datetime_london }}
@@ -119,7 +119,7 @@ jobs:
       actions: read
       contents: read
     needs: [metadata, publish]
-    if: ${{ !cancelled() && github.event.pull_request.merged == true }}
+    if: ${{ !cancelled() && github.event.pull_request.merged == true && vars.ENABLE_GITHUB_RELEASES == 'true' }}
     uses: ./.github/workflows/notify-pipeline-status.yaml
     with:
       needs: ${{ toJSON(needs) }}
