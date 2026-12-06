@@ -30,7 +30,7 @@ function main() {
   QUALITY_FIXTURE_FORMAT='# %s\n'
 
   # The caller's options must not reach the script under test
-  unset -v MISE_TOML match_version check BRANCH_NAME GITHUB_BASE_REF QUALITY_PR_BASE files FORCE_USE_DOCKER GITHUB_ACTIONS
+  unset -v MISE_TOML match_version check BRANCH_NAME GITHUB_BASE_REF QUALITY_PR_BASE files FORCE_USE_DOCKER GITHUB_ACTIONS QUALITY_GATE_ACTIVE QUALITY_GATE_CHANGED_FILES
   export FORCE_USE_DOCKER=false
 
   NODE_IMAGE=node:7.0.0-slim@sha256:7777777777777777777777777777777777777777777777777777777777777777
@@ -53,7 +53,10 @@ function main() {
     test-format-markdown-propagates-prettier-failure \
     test-format-markdown-stops-when-the-image-pull-fails \
     test-format-markdown-skips-paths-in-the-ignore-file \
-    test-format-markdown-does-nothing-when-every-file-is-ignored
+    test-format-markdown-does-nothing-when-every-file-is-ignored \
+    test-format-markdown-gate-formats-only-changed-markdown \
+    test-format-markdown-gate-requires-changed-file-list \
+    test-format-markdown-gate-rejects-malformed-changed-file-list
 
   return 0
 }
@@ -428,6 +431,69 @@ function test-format-markdown-does-nothing-when-every-file-is-ignored() {
   assert-equal 0 "$TEST_STATUS" "$EXIT_STATUS_LABEL"
   assert-stub-not-called prettier
   assert-stub-not-called docker
+
+  return 0
+}
+
+function test-format-markdown-gate-formats-only-changed-markdown() {
+
+  # Arrange
+  local r="$TEST_TMP/repo"
+  local newline_file=$'docs/line\nbreak.md'
+  quality-create-fixture-repo README.md "$DOC_WITH_SPACE" "$newline_file" vendor/ignored.md notes.txt gone.md
+  test-isolate-path
+  test-stub prettier
+  cd "$r"
+  rm gone.md
+  printf 'untracked\n' > vendor/untracked.md
+  printf 'vendor/\n' >> scripts/config/.prettierignore
+  printf '%s\0' README.md "$DOC_WITH_SPACE" "$newline_file" vendor/ignored.md vendor/untracked.md notes.txt gone.md > changed.nul
+  # Act
+  test-capture env QUALITY_GATE_ACTIVE=1 QUALITY_GATE_CHANGED_FILES="$r/changed.nul" ./scripts/quality/format-markdown.sh
+  # Assert
+  assert-equal 0 "$TEST_STATUS" "$EXIT_STATUS_LABEL"
+  assert-contains "$(test-stub-calls prettier)" "README.md"
+  assert-contains "$(test-stub-calls prettier)" "$(printf '%q' "$DOC_WITH_SPACE")"
+  assert-contains "$(test-stub-calls prettier)" "$(printf '%q' "$newline_file")"
+  assert-not-contains "$(test-stub-calls prettier)" "vendor/ignored.md"
+  assert-not-contains "$(test-stub-calls prettier)" "vendor/untracked.md"
+  assert-not-contains "$(test-stub-calls prettier)" "notes.txt"
+  assert-not-contains "$(test-stub-calls prettier)" "gone.md"
+
+  return 0
+}
+
+function test-format-markdown-gate-requires-changed-file-list() {
+
+  # Arrange
+  quality-create-fixture-repo README.md
+  test-isolate-path
+  test-stub prettier
+  cd "$TEST_TMP/repo"
+  # Act
+  test-capture env QUALITY_GATE_ACTIVE=1 ./scripts/quality/format-markdown.sh
+  # Assert
+  assert-equal 1 "$TEST_STATUS" "$EXIT_STATUS_LABEL"
+  assert-contains "$TEST_STDERR" "QUALITY_GATE_CHANGED_FILES"
+  assert-stub-not-called prettier
+
+  return 0
+}
+
+function test-format-markdown-gate-rejects-malformed-changed-file-list() {
+
+  # Arrange
+  quality-create-fixture-repo README.md
+  test-isolate-path
+  test-stub prettier
+  cd "$TEST_TMP/repo"
+  printf 'README.md' > changed.nul
+  # Act
+  test-capture env QUALITY_GATE_ACTIVE=1 QUALITY_GATE_CHANGED_FILES="$PWD/changed.nul" ./scripts/quality/format-markdown.sh
+  # Assert
+  assert-equal 1 "$TEST_STATUS" "$EXIT_STATUS_LABEL"
+  assert-contains "$TEST_STDERR" "NUL-separated"
+  assert-stub-not-called prettier
 
   return 0
 }

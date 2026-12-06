@@ -50,7 +50,8 @@ Make these changes on a branch for the initial setup pull request:
    [issue forms](../../../.github/ISSUE_TEMPLATE/). Update the README with the
    project's configuration and contribution workflow, and tailor the
    [contributing guide](../../../.github/CONTRIBUTING.md) to cover setup, tests,
-   review rules and releases.
+   review rules and releases. GitHub requires absolute URLs for the issue forms'
+   Code of Conduct links and the README support link.
 2. Confirm reporting routes with the relevant owners. In the
    [Code of Conduct](../../../.github/CODE_OF_CONDUCT.md), set a monitored
    private route, an alternative for conflicts of interest and the approved
@@ -131,18 +132,12 @@ Make these changes on a branch for the initial setup pull request:
    [`mise.toml`](../../../mise.toml), then record project-specific decisions and
    changes using [Update Dependencies](Update_Dependencies.md).
 9. Configure [SonarQube Cloud](Configure_SonarQube_Cloud.md) with the NHS
-   Engineering Admins. Set `SONAR_TOKEN` as an Actions and Dependabot secret and
-   `SONAR_ORGANISATION_KEY` and `SONAR_PROJECT_KEY` as variables.
+   Engineering Admins.
 10. [Configure pipeline notifications](Configure_pipeline_notifications.md) for
     the team's Microsoft Teams channels, so the team is told when `main` breaks,
     when it is green again, and when a release is published or deployed. Follow
-    the guide's Power Automate setup, card mapping, co-owner and delivery
-    verification steps. As the guide recommends, set
-    `TEAMS_NOTIFICATION_ALERTS_WEBHOOK_URL` for failures and recoveries and
-    `TEAMS_NOTIFICATION_UPDATES_WEBHOOK_URL` for routine release updates, each
-    pointing to its own channel. For a single channel, set only the alerts
-    secret. Without either secret, a reportable run writes its summary and warns
-    that the team was not notified.
+    the guide for destination choice, setup, ownership and delivery
+    verification.
 
 You are ready to verify when the setup branch contains the project's updated
 documentation, policies, Make targets and dependency decisions, and the required
@@ -166,11 +161,22 @@ the pull request.
    above. Use a test pull request to confirm that the ruleset blocks merging
    while a required check fails or code-owner approval is missing. Record the
    results in the setup pull request without secrets or sensitive settings.
-5. Add the setup pull request link to the issue. Keep the issue open until a
-   project maintainer and the relevant security or policy owner approve the pull
-   request.
+5. Follow the
+   [notification verification steps](Configure_pipeline_notifications.md#verify-pipeline-delivery-).
+   Record the direct webhook test in the setup pull request. Then observe the
+   next expected pipeline card in each configured channel. Merging the setup
+   pull request starts the publish workflow, so this card often arrives after
+   the merge. Add that evidence to the issue. An accepted webhook request alone
+   does not prove pipeline delivery. Do not manufacture a failure, publish or
+   deploy to produce a notification.
+6. Add the setup pull request link to the issue. Record the other evidence in
+   the pull request without secrets or sensitive settings. Keep the issue open
+   until the project maintainer and the relevant security or policy owner have
+   approved the pull request. The evidence must also be complete or have a
+   documented approved exception.
 
 Setup is complete when the local checks pass, published contact routes and the
-SonarQube Cloud scan have been verified, and the CODEOWNERS, security settings
-and ruleset results and both approvals are recorded on the linked pull request.
-Only then close the issue and accept contributions.
+SonarQube Cloud scan and Teams delivery have been verified, and the CODEOWNERS,
+security settings and ruleset results are recorded on the linked pull request,
+or an approved exception is documented for missing evidence. Both approvals are
+required. Only then close the issue and accept contributions.

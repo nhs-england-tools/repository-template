@@ -1,8 +1,8 @@
 # Guides 📚
 
-This directory is for guides written by the team that owns this repository.
-Add task-specific guides for the system itself here, such as how to deploy,
-operate or troubleshoot it.
+This directory is for guides written by the team that owns this repository. Add
+task-specific guides for the system itself here, such as how to deploy, operate
+or troubleshoot it.
 
 The guides that come with the repository template live in
 [template](template/README.md). They describe the shared tooling, such as Make,

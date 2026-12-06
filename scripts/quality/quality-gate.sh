@@ -10,8 +10,8 @@ set -euo pipefail
 # turn.
 #
 # Usage:
-#   $ ./scripts/quality/quality-gate.sh hook  # Copilot hook, the event JSON
-#                                             # arrives on stdin
+#   $ ./scripts/quality/quality-gate.sh hook {prompt,stop}
+#                                             # Hook event JSON arrives on stdin
 #   $ [options] ./scripts/quality/quality-gate.sh run
 #   $ ./scripts/quality/quality-gate.sh list
 #   $ [options] ./scripts/quality/quality-gate.sh pause
@@ -30,7 +30,7 @@ set -euo pipefail
 #   0   - The command succeeded, 'hook' returns 0 once it has read the event
 #   1   - A blocking gate failed or could not run, jq or yq cannot run, or an
 #         option is invalid
-#   2   - The gate configuration is missing or invalid
+#   2   - The gate configuration is invalid, or a Copilot hook reports a warning
 #   126 - The command or scope is not recognised
 #
 # Notes:
@@ -99,6 +99,8 @@ readonly -a GUARDED_PATHS=("$CONFIG_FILE" "$CONFIG_DIR/*" scripts/quality/qualit
 
 # The state directory, set once from the repository's top level
 STATE_DIR=""
+HOOK_COPILOT=false
+HOOK_WARNING=false
 # Process group of the gate that is running, stopped with the hook
 RUNNING_GATE=""
 # Results of the last run of the gates, one entry per gate that was considered
@@ -113,6 +115,13 @@ function main() {
   [[ $STATE_DIR == /* ]] || STATE_DIR="$PWD/$STATE_DIR"
   case $command in
     hook)
+      case "${2:-}" in
+        '' | prompt | stop) ;;
+        *)
+          print-diagnostic error "Unrecognised hook event: '$2'. Use prompt or stop."
+          return 126
+          ;;
+      esac
       if is-github-actions; then
         cat > /dev/null
         echo '{}'
@@ -122,7 +131,10 @@ function main() {
         cat > /dev/null
         return 1
       fi
-      handle-hook || return "$?"
+      handle-hook "${2:-}" || return "$?"
+      if [[ $HOOK_COPILOT == true && $HOOK_WARNING == true ]]; then
+        return 2
+      fi
       ;;
     run)
       prepare-tools || return "$?"
@@ -192,29 +204,37 @@ function prepare-tools() {
 # payload, so the prompt text never reaches a shell variable.
 function handle-hook() {
 
-  local fields event session active agent session_status session_ok=false
-  if ! fields="$(jq -ers --arg pattern "$SESSION_PATTERN" '
+  local fields event session active agent session_status copilot session_ok=false
+  local requested_event="${1:-}"
+  [[ -z $requested_event ]] || HOOK_COPILOT=true
+  if ! fields="$(jq -ers --arg pattern "$SESSION_PATTERN" --arg requested "$requested_event" '
     if length != 1 or (.[0] | type) != "object" then error("invalid hook object") else .[0] end |
-    .session_id as $id |
+    (if has("sessionId") then .sessionId else .session_id end) as $id |
     (if $id == null or $id == "" then "missing"
       elif ($id | type) != "string" then "invalid"
       elif ($id | test($pattern + "\\z")) then "valid" else "invalid" end) as $status |
-    [(if .hook_event_name == "UserPromptSubmit" or .hook_event_name == "Stop" then .hook_event_name else "" end),
+    [(if $requested == "prompt" then "UserPromptSubmit"
+      elif $requested == "stop" then "Stop"
+      elif .hook_event_name == "UserPromptSubmit" or .hook_event_name == "Stop" then .hook_event_name else "" end),
       (if $status == "valid" then $id else "" end),
       (.stop_hook_active == true or .stop_hook_active == "true"),
-      (.agent_id != null and .agent_id != "" and .agent_id != false), $status] |
+      ((.agent_id != null and .agent_id != "" and .agent_id != false) or
+        (.agentId != null and .agentId != "" and .agentId != false)), $status,
+      (has("hook_event_name") | not)] |
     map(tostring) | join("\u001f")' 2> /dev/null)"; then
     emit-allow "Quality gate: the hook payload is not valid JSON, so no gate ran and verification is unknown. Inspect the hook event source and verify with 'make quality-gate'."
     return 0
   fi
-  IFS=$'\x1f' read -r event session active agent session_status <<< "$fields"
+  IFS=$'\x1f' read -r event session active agent session_status copilot <<< "$fields"
+  HOOK_COPILOT="$copilot"
   if is-session-id "$session"; then
     session_ok=true
   fi
-  if [[ $fields != "$event"$'\x1f'"$session"$'\x1f'"$active"$'\x1f'"$agent"$'\x1f'"$session_status" ||
+  if [[ $fields != "$event"$'\x1f'"$session"$'\x1f'"$active"$'\x1f'"$agent"$'\x1f'"$session_status"$'\x1f'"$copilot" ||
     ( $event != UserPromptSubmit && $event != Stop && -n $event ) ||
     ( $active != true && $active != false ) || ( $agent != true && $agent != false ) ||
     ( $session_status != valid && $session_status != missing && $session_status != invalid ) ||
+    ( $copilot != true && $copilot != false ) ||
     ( $session_status == valid && $session_ok != true ) ||
     ( $session_status != valid && -n $session ) ]]; then
     emit-allow "Quality gate: the decoded hook fields are invalid, so no gate ran and verification is unknown. Inspect the hook event source and verify with 'make quality-gate'."
@@ -1673,6 +1693,10 @@ function emit-allow() {
 
   local message="${1:-}"
   if [[ -n $message ]]; then
+    if [[ $HOOK_COPILOT == true ]]; then
+      print-diagnostic warning "$message $RECOVERY_SCOPE"
+      HOOK_WARNING=true
+    fi
     jq -nc --arg message "$message $RECOVERY_SCOPE" '{systemMessage: $message}'
   else
     echo '{}'

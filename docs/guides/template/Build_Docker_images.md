@@ -4,6 +4,7 @@
   - [Overview 🧭](#overview-)
   - [How it fits together 🧩](#how-it-fits-together-)
     - [The image lifecycle](#the-image-lifecycle)
+    - [Image cleanup](#image-cleanup)
     - [Why build from a generated Dockerfile](#why-build-from-a-generated-dockerfile)
     - [Why image pins live with the toolchain pins](#why-image-pins-live-with-the-toolchain-pins)
     - [Why Make wraps Docker](#why-make-wraps-docker)
@@ -61,7 +62,7 @@ The Docker image targets are:
 | `make docker-build`              | Bakes and lints, then builds from `Dockerfile.effective` and applies every version tag and `latest` |
 | `make docker-run`                | Runs the image's primary tag. Accepts `cmd` and `args`                                              |
 | `make docker-push`               | Pushes every version tag and `latest`                                                               |
-| `make docker-pull-pinned-images` | Pulls every image pinned in the `[_.docker]` table of `mise.toml`. `make config` runs it            |
+| `make docker-pull-pinned-images` | Attempts to pull pinned images. See [runtime results](#container-runtime-and-podman)                |
 | `make docker-test-suite-run`     | Tests the template's Docker helpers, not your image                                                 |
 
 The bake, lint, build, run and push targets all take the `DOCKER_IMAGE`
@@ -96,11 +97,22 @@ over the effective file, so it checks exactly what will be built. **Build** runs
 in `.version`, plus `latest`. From there you can **run** the image locally or
 **push** its tags to a registry.
 
-Each stage is a Make target, and each one runs the stages before it.
-`make docker-build` depends on `make docker-lint`, which depends on
-`make docker-bake-dockerfile`. A build therefore always starts from a freshly
-generated and linted Dockerfile. `make docker-run` and `make docker-push` do not
-rebuild. They use the tags recorded in `.version` by the last bake.
+Bake, lint and build are Make targets with dependencies. `make docker-build`
+depends on `make docker-lint`, which depends on `make docker-bake-dockerfile`. A
+build therefore always starts from a freshly generated and linted Dockerfile.
+`make docker-run` and `make docker-push` do not rebuild. They use the tags
+recorded in `.version` by the last bake.
+
+### Image cleanup
+
+This command acts immediately, regardless of `CONFIRM`. It attempts to remove
+the selected image's tags and deletes its generated files. It does not run Git
+cleanup. See [Docker cleanup](Use_Bash_and_Make.md#docker-cleanup) for the files
+and failure behaviour.
+
+```shell
+make _docker docker_fn=clean DOCKER_IMAGE=my-shiny-app dir=infrastructure/images/my-shiny-app
+```
 
 ### Why build from a generated Dockerfile
 
@@ -151,7 +163,8 @@ They pass it to every stage as the `build_datetime` input. The build stage,
 [stage-3-build.yaml](../../../.github/workflows/stage-3-build.yaml), is a
 placeholder for your project's artefacts. When you add an image to it, call the
 same Make target and pass that input as `BUILD_DATETIME`. Every tag produced in
-the run then carries the same timestamp, however long the run takes:
+the run then uses the same time for its `VERSION` placeholders. The OCI creation
+label uses each Docker build's current time independently:
 
 ```yaml
 - name: "🔨 Build image"
@@ -168,9 +181,10 @@ full name, for example `DOCKER_IMAGE=ghcr.io/org/my-shiny-app`. The default
 image directory comes from the image name, so pair a full name with
 `docker_dir`. Log in to the registry before you run `make docker-push`.
 
-Every build also tags the image `latest`. It is a convenience for local work.
-Deploy by a date-and-commit version tag instead. That tag identifies one build,
-while `latest` moves with every build.
+Every build also tags the image `latest`, which moves on rebuild. Deploy using a
+version tag that your release process keeps fixed. A date-and-commit tag traces
+the source and date, but rebuilding that commit on the same day can reuse it.
+Use an image digest to identify exact built content.
 
 ## Key files 📁
 
@@ -191,17 +205,8 @@ while `latest` moves with every build.
     defined by the
     [OCI image specification](https://github.com/opencontainers/image-spec/blob/main/annotations.md),
     appended to every `Dockerfile.effective`
-- Test suite
-  - [`docker.slow.test.sh`](../../../scripts/docker/tests/docker.slow.test.sh):
-    Integration tests that need a Docker daemon
-  - [`docker.lib.test.sh`](../../../scripts/docker/tests/docker.lib.test.sh):
-    Unit tests for the library, with `docker` stubbed
-  - [`dockerfile-linter.test.sh`](../../../scripts/docker/tests/dockerfile-linter.test.sh):
-    Tests for the linter, with `hadolint` and `docker` stubbed
-  - [`Dockerfile`](../../../scripts/docker/tests/Dockerfile): Image definition
-    for the test suite
-  - [`VERSION`](../../../scripts/docker/tests/VERSION): Version patterns for the
-    test suite
+- Helper tests:
+  [`docker.slow.test.sh`](../../../scripts/docker/tests/docker.slow.test.sh).
 
 ## Usage 📖
 
@@ -332,9 +337,9 @@ somewhere else, see
 
    Run `DOCKER_IMAGE=my-shiny-app make docker-build` again. The helper tags the
    image as `my-shiny-app:<date>-<hash>` and `my-shiny-app:latest`. The
-   date-and-commit tag identifies this build and traces it back to its source.
-   `latest` moves with every build. See [Versioning](#versioning) for more on
-   this.
+   date-and-commit tag traces its source but can repeat for the same commit on
+   the same day. `latest` moves with every build. See [Versioning](#versioning)
+   for more on this.
 
 7. **Add a `make build` shortcut.**
 
@@ -619,10 +624,9 @@ approach is useful for projects with multiple deployments per day.
 
 > [!NOTE]
 >
-> The preferred pattern for versioning is `${yyyy}${mm}${dd}${HH}${MM}` or/and
-> `${yyyy}${mm}${dd}-${hash}` for projects with a cadence of multiple
-> deployments per day. This is compatible with the
-> [Calendar Versioning / CalVer](https://calver.org/) convention.
+> Date-and-commit tags can repeat within a day, and minute-resolution tags can
+> repeat within a minute. Prevent overwriting tags that your release process
+> treats as fixed. Use the image digest when exact content matters.
 
 ### Base image pins
 
@@ -652,8 +656,9 @@ The `[_.docker]` table lives under the `[_]` key, which mise never uses for
 toolchain resolution. Its presence does mean mise asks for `mise.toml` to be
 trusted once per clone. Review the file and run `mise trust mise.toml` before
 `make config`. `make config` stops until you do. Once the file is trusted, it
-installs the pinned native toolchain and pulls every pinned Docker image
-locally.
+installs the pinned native toolchain and attempts to pull the pinned Docker
+images. Check [runtime results](#container-runtime-and-podman) to interpret the
+outcome.
 
 ### Container runtime and Podman
 
@@ -664,6 +669,7 @@ within `CONTAINER_INFO_TIMEOUT` seconds (default `10`).
 - When neither runtime is installed and operational, the target prints a warning
   and succeeds. This means `make config` still works on a machine without a
   container runtime.
+- An existing local tag skips its pull. This does not verify a changed digest.
 - When a runtime is operational, the first failed pull or tag fails the target
   with that command's exit status. The remaining images are not pulled.
 
@@ -721,48 +727,8 @@ To build for another platform once, pass it on the Make command line:
 make docker-build DOCKER_IMAGE=my-shiny-app DOCKER_PLATFORM=linux/arm64
 ```
 
-A module can set the platform for its own targets. Scope the value to the
-module's target prefix, and call the Docker targets through `$(MAKE)`:
-
-```makefile
-# scripts/orders/orders.mk
-
-orders-%: DOCKER_PLATFORM := linux/arm64
-
-orders-image: # Build the Orders image @Build
-  $(MAKE) -C "$(CURDIR)" -f "$(MAKE_ENTRY_POINT)" docker-build DOCKER_IMAGE=orders docker_dir="$(REPOSITORY_ROOT_DIR)/services/orders"
-```
-
-The value applies to every target whose name starts with `orders-`, and to the
-Docker targets that those targets call through `$(MAKE)`. The targets of other
-modules keep their own platform or the default, also when one `make` command
-builds several modules' images. A Docker target run directly, such as
-`make docker-build DOCKER_IMAGE=orders`, uses the default, so build the image
-through the module's target. A service Makefile applies the module's platform
-only if it names the module.
-
-The platform comes from the first of these that is set:
-
-| Source                | Example                                         | Applies to                             |
-| --------------------- | ----------------------------------------------- | -------------------------------------- |
-| The Make command line | `make orders-image DOCKER_PLATFORM=linux/s390x` | Every target, including module targets |
-| The module            | `orders-%: DOCKER_PLATFORM := linux/arm64`      | That module's targets                  |
-| The environment       | `DOCKER_PLATFORM=linux/s390x make docker-build` | Targets without a module platform      |
-| `docker.lib.mk`       | `DOCKER_PLATFORM ?= linux/amd64`                | Every other target                     |
-
-An environment variable does not change a module's platform. Use the command
-line for a one-off build of a module's image on another platform.
-
-Follow these rules so each module keeps its own platform:
-
-- Set the platform only with the module's target pattern, such as `orders-%:`. A
-  plain `DOCKER_PLATFORM := linux/arm64` in a module sets the platform of every
-  target without its own module platform. It also replaces the platform of other
-  modules inside their recursive Docker calls, and it ignores the environment.
-- Call `docker-build`, `docker-run` and the other Docker targets through
-  `$(MAKE)`, as in the example, rather than as prerequisites. Make runs a
-  prerequisite at most once per `make` command, with the platform and image of
-  the first target that needs it.
+For module-specific platform selection and override precedence, see
+[Set a module's image platform](Use_Bash_and_Make.md#set-a-modules-image-platform).
 
 A script run directly, such as `./scripts/quality/check-shell-lint.sh`, ignores
 module platforms. It uses `DOCKER_PLATFORM` from the environment, or reads the
@@ -784,9 +750,8 @@ required pinned base and tool images support every chosen platform.
 
 If you need to exclude files from a `COPY` command, put a
 [`Dockerfile.dockerignore`](https://docs.docker.com/build/building/context/#filename-and-location)
-file next to the relevant `Dockerfile`. These files do not live in the root
-directory. Any paths within `Dockerfile.dockerignore` must be relative to the
-repository root.
+file next to the relevant `Dockerfile`. Patterns are relative to the build
+context, which is the directory Make runs in, normally the repository root.
 
 The helper copies the file to `Dockerfile.effective.dockerignore`, so the build
 from `Dockerfile.effective` applies it. With Podman, this needs version 5.0.0 or

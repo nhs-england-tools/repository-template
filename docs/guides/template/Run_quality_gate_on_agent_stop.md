@@ -21,11 +21,11 @@ a Stop hook runs the gates in
 blocking gate fails, the hook sends the report back and the agent continues. The
 same gates run on demand with `make quality-gate`.
 
-Only GitHub Copilot is supported. The hook was checked in the VS Code Local
-harness. The Copilot harness, which VS Code uses when the Session Target is
-Copilot, and Copilot CLI read the same file and payload format, but they are not
-tested. The hook does nothing in GitHub Actions, which also runs Copilot cloud
-agent, because the gates need tools and network access that its sandbox lacks.
+Only GitHub Copilot is supported. The hook uses the Copilot harness events
+`userPromptSubmitted` and `agentStop`. Its tests exercise Copilot payloads and
+the older VS Code Local payloads. The hook does nothing in GitHub Actions, which
+also runs Copilot cloud agent, because the gates need tools and network access
+that its sandbox lacks.
 
 ## Key files 📁
 
@@ -50,16 +50,30 @@ agent, because the gates need tools and network access that its sandbox lacks.
   finished. The hook records a baseline of the working tree then. It stores the
   changed paths with hashes of their contents and modes, never the prompt. A
   prompt that arrives before the agent finishes keeps the baseline. That covers
-  a subagent's prompt, which VS Code sends with its parent's session, and the
-  next prompt after a cancelled turn.
+  the next prompt after a cancelled turn. Events identified as subagent events
+  do not change the parent's baseline.
 - **Agent stops.** The hook compares the tree with the baseline. It skips the
   gates when nothing changed in the turn, so a question never costs a run. It
   runs only the gates whose `paths` match the changed files. A change inside a
   nested repository, such as a submodule, counts. When it cannot read the tree,
   compare it or find the turn's baseline, it runs every enabled gate and records
   why. So a gate can run even when the agent changed nothing.
-- **On demand.** `make quality-gate` runs the gates for the changed files. Use
-  `scope=all` to run them for every file.
+- **On demand.** `make quality-gate` selects gates using current changes
+  relative to `HEAD`, including untracked files Git does not ignore.
+  `make quality-gate scope=all` selects every enabled gate regardless of path
+  filters. It does not make every target process every file. Formatting still
+  uses the changed-file list.
+
+Both manual modes collect changed paths. If collection fails, resolve the Git
+error and retry. Alternatively, run the underlying target directly and report
+the narrower verification. `scope=all` does not bypass collection.
+
+The default gates are `format`, `lint` and `test`. The `format` gate runs
+`make format` only for existing Markdown files changed during the current turn.
+It reads the exact NUL-separated changed-file list supplied by the Stop hook and
+applies the repository's existing Prettier ignore rules. If that list is
+missing, unreadable or invalid, the gate fails closed instead of formatting the
+whole repository.
 
 The gate does not run on commit. The Git pre-commit hooks in
 [`pre-commit.yaml`](../../../scripts/config/pre-commit.yaml) do that, including
@@ -119,9 +133,9 @@ expected.
 
 ## Limits and cost 📏
 
-- `max_blocks` is the number of times the hook may block one turn. It is 1 by
-  default and at most 5. Each block starts another agent turn that costs AI
-  credits.
+- `max_blocks` limits blocks per turn. This repository configures 3. When
+  omitted, the parser uses 1. Allowed values are 1 to 5. Each block requests
+  another agent continuation.
 - After a block, the hook runs the gates again only if the agent changed
   something. If it did not, the turn ends and the failures stand. The turn also
   ends if the hook cannot read how many times it has blocked.
@@ -130,13 +144,12 @@ expected.
 - The Copilot harness and Copilot CLI override a hook after eight blocks in a
   row. The Local harness documents no such limit, so `max_blocks` is the limit
   there. A hook that times out does not block.
+- Copilot hook warnings use standard error and exit status 2. They report that
+  verification is unknown without blocking the agent.
 - Each gate has a `timeout`. The hook stops a gate that runs over, and the
-  report names it. Every process of the gate first gets `TERM`, so it can clean
-  up, and any still running a second later gets `KILL`. The hook has a 60 second
-  limit for all the gates combined, so the editor may stop it before an
-  individual gate reaches its own timeout. When the editor stops the hook, at
-  that limit or when you cancel the turn, the hook stops the running gate in the
-  same way. A forced kill cannot be caught, so a gate may then outlive the hook.
+  report names it. The editor may interrupt the hook earlier, including when you
+  cancel the turn. Forced termination can leave a process running after the hook
+  ends.
 - The report is cut to the last lines of each failing gate and about 8 KB in
   total. If even the list of gates does not fit, the report says how many it
   left out and where to find the full results.
@@ -176,9 +189,10 @@ The hook does not give the agent permission to change files or the environment.
 
 ## Troubleshooting 🔍
 
-- **The gate does not run.** In the Local harness, check that `chat.useHooks` is
-  on. In the Copilot harness, check that `disableAllHooks` is not set in a hook
-  file or a Copilot settings file. The last event is in
+- **The gate does not run.** Select the Copilot session target, trust the
+  workspace and check that user-level `chat.useHooks` and managed policy allow
+  repository hooks. Check that `disableAllHooks` is not set in a hook file or
+  Copilot settings file. The last event is in
   `.git/quality-gate/last-hook.json`, the last run in `last-run.json` and each
   session's gate logs in `logs/<session>/`.
 - **Gates ran during a review.** Check `selection_reason` in `last-run.json`.

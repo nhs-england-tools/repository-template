@@ -22,10 +22,9 @@ Complete the [quick start](../../../README.md#quick-start-) and run
 used by the scripts. Execute the commands below from the repository root.
 
 The runner discovers `*.test.sh` files under `scripts/`, including tracked files
-and non-ignored untracked files. Keep each suite in a `tests/` directory next to
-the code it tests, and make it executable. A discovered non-executable suite
-fails the run. Ignored files and deleted files are excluded. Discovery does not
-descend into a nested Git repository unless `dir` points inside it.
+and non-ignored untracked files. A nearby `tests/` directory is a convention,
+not a discovery filter. Make each suite executable. A discovered non-executable
+suite fails the run.
 
 The template owns the roots listed in
 [template-tests.yaml](../../../scripts/config/template-tests.yaml). The template
@@ -49,19 +48,17 @@ The fast packaging suite can stub external tools. A slow suite can exercise them
 with a large temporary fixture. Each suite is selected as a whole. A direct
 suite invocation always runs every registered test in it.
 
-Repository suites source `../../tests/test.lib.sh`. Public template libraries
-are the `*.lib.sh` files directly inside template roots, such as
+The example below sources `../../tests/test.lib.sh` from its chosen layout.
+Adjust the relative path for a different suite location. Public template
+libraries are the `*.lib.sh` files directly inside template roots, such as
 `scripts/docker/docker.lib.sh` and `scripts/cicd/github-actions.lib.sh`. Other
 helpers inside template `tests/` folders are internal. Source public libraries
 instead of copying or editing them. Put repository extensions in their own
 folders, even when they extend template functionality. Propose needed changes
 upstream and record approved local exceptions in the pull request.
 
-Owner-filtered runs need `yq` and `jq` to validate the complete inventory.
-Missing tools are unavailable prerequisites. Invalid or stale inventories fail
-before any suite starts. The full run includes real-Docker suites that need a
-running Docker daemon and their pinned images. Suites that stub Docker can run
-without the daemon.
+Real-Docker suites need a running Docker daemon and their pinned images. Suites
+that stub Docker can run without the daemon.
 
 If a test cannot run because a tool or service is missing, exit with status `77`
 and print a line starting with `PREREQUISITE:` that names it and how to check
@@ -71,9 +68,6 @@ failure when any selected suite is unavailable or fails. A direct runner call
 returns 77 when unavailable prerequisites are the only problem. A genuine
 failure takes precedence.
 
-`test-isolate-path` fails the test if you give it an invalid tool name or call
-it again with a new tool. Name every tool in the first call.
-
 ## Write a small suite 📝
 
 Create `scripts/developer-tools/check-version.lib.sh`:
@@ -81,9 +75,12 @@ Create `scripts/developer-tools/check-version.lib.sh`:
 ```shell
 #!/usr/bin/env bash
 
+# shellcheck disable=SC1091
+source "$(dirname "${BASH_SOURCE[0]}")/../cicd/github-actions.lib.sh"
+
 function check-version() {
   if [[ -z "${1:-}" ]]; then
-    echo "version is required" >&2
+    print-diagnostic error "version is required"
     return 2
   fi
   printf 'Checking tool version %s\n' "$1"
@@ -223,7 +220,8 @@ under `TEST_TMP` and stub external commands before exercising them.
 `test-isolate-path` restricts `PATH` to the harness's base tools plus tools you
 name. Call it before creating command stubs when testing missing-tool or
 fallback behaviour. For example, `test-isolate-path make` retains Make as well
-as the base tools.
+as the base tools. Name every tool in the first call. Invalid names or a later
+call with a new tool fail the test.
 
 Use `test-create-repo "$TEST_TMP/repo" path/to/file ...` when the script needs
 Git history. It creates a repository on `main` with one initial commit and the
@@ -270,7 +268,14 @@ unregistered test functions or unregistered non-Bash tests.
 The direct runner defaults to all owners and tiers without needing the manifest.
 Set `TEST_OWNER=template|repository` and `TEST_TIER=fast|slow` to filter it.
 `dir` intersects selection with a directory. An excluded tier is reported as
-`Other tier`, not passed. An empty repository group is normal.
+`Other tier`, not passed. An empty repository group is normal, but `Suites: 0`
+does not prove that the intended suite ran. Check its owner, tier and directory
+filters, or invoke the suite directly.
+
+Owner-filtered runs need `yq` and `jq` to validate the complete inventory.
+Missing tools are unavailable prerequisites. Invalid or stale inventories fail
+before any suite starts. Discovery excludes ignored and deleted files and does
+not descend into nested Git repositories unless `dir` points inside one.
 
 The suite runner starts all selected suites in parallel, then prints their
 output in a stable order and a summary of passed, failed and unavailable suites.

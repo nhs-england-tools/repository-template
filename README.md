@@ -35,10 +35,11 @@ installed and configured:
   this repository's own scripts use GNU-only flags (for example bare `sed -i`
   in-place edits, `date --date=`), which behave differently or do not exist on
   macOS's built-in BSD tools.
-- [GNU coreutils](https://www.gnu.org/software/coreutils/) may be required to
-  build dependencies like Python, which may need to be compiled during
-  installation. `mise` installs a prebuilt Python where available, so this
-  compilation step is now the fallback case rather than the default.
+- A GNU-compatible `date` with `--date` support is required by
+  `make toolchain-verify-gnu`. On macOS, install
+  [GNU coreutils](https://www.gnu.org/software/coreutils/) through Homebrew.
+  Coreutils may also be needed to build dependencies like Python when `mise`
+  cannot install a prebuilt version.
 
 > [!NOTE]<br> macOS supplies older Make and Bash versions. Install
 > [Homebrew](https://brew.sh/). After cloning your new repository, run:
@@ -117,8 +118,8 @@ security readiness: ok
 - Supplies task-based guides, community policies and decision-record guidance.
 
 See the
-[full list of template capabilities](docs/guides/template/README.md#template-capabilities-)
-for commands, main entry points and guides.
+[template capabilities](docs/guides/template/README.md#template-capabilities-)
+for a summary and links to guides.
 
 **Out of scope / non-goals**
 
@@ -160,12 +161,15 @@ make test
 
 `make lint` checks tracked files. It does not run the test suites or secret
 scan. The [pre-commit hooks](docs/guides/template/Run_Git_hooks_on_commit.md)
-also run `make test` and `make scan-secrets`. To scan repository history
-yourself:
+also run `make test` and a history-only secret scan. That scan does not cover
+newly staged content. To scan repository history yourself:
 
 ```shell
 make scan-secrets
 ```
+
+Before committing, use `make scan-secrets check=all` to include local changes.
+See [Scan secrets](docs/guides/template/Scan_secrets.md) for scope details.
 
 Format Markdown in tracked working-tree changes, then review the diff:
 
@@ -188,6 +192,9 @@ Follow
 for workflow permissions and
 [Update Dependencies](docs/guides/template/Update_Dependencies.md) for tool,
 image, action and package updates.
+
+To bring an existing repository in line with this template, see
+[Keep a repository in sync with the template](docs/guides/template/README.md#keep-a-repository-in-sync-with-the-template-).
 
 ### Examples
 

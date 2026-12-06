@@ -44,6 +44,10 @@ suggestions, not ratified defaults.
 Use [PostgreSQL] for production-grade persistence and [SQLite] as a supporting
 in-memory database.
 
+## Infrastructure as code 🏗️
+
+Use [Terraform] for infrastructure as code.
+
 ## Shared tooling and standards 🔗
 
 | Area                         | Practical recommendation                                                |
@@ -88,6 +92,7 @@ Record tool choices and alternatives in an ADR using the [ADR template].
 [SQLite]: https://www.sqlite.org/
 [structlog]: https://www.structlog.org/en/stable/
 [supertest]: https://github.com/forwardemail/supertest
+[Terraform]: https://www.terraform.io/
 [Textual]: https://textual.textualize.io/
 [tsc]: https://www.typescriptlang.org/
 [Typer]: https://typer.tiangolo.com/

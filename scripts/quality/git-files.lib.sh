@@ -117,7 +117,7 @@ function quality-collect-git-files() {
   return 0
 }
 
-# Remove from an array the tracked paths that an ignore file matches. The file
+# Remove from an array the paths that an ignore file matches. The file
 # uses Git's ignore syntax, read from the repository root, unlike tools such as
 # Prettier that read patterns relative to the ignore file. A missing file
 # removes nothing. Paths keep the form they had, including a leading './'.
@@ -132,7 +132,7 @@ function quality-remove-ignored-paths() {
   local -A ignored=()
   [[ -f "$ignore_file" && ${#quality_filtered_paths[@]} -gt 0 ]] || return 0
   list_file="$(mktemp)" || return "$?"
-  quality-git-paths ls-files -z --cached --ignored \
+  quality-git-paths ls-files -z --cached --others --ignored \
     --exclude-from="$ignore_file" > "$list_file" || rc=$?
   if [[ $rc -eq 0 ]]; then
     while IFS= read -r -d '' path; do

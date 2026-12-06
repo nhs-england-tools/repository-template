@@ -3,12 +3,11 @@
 - [Use Bash and Make 🐚](#use-bash-and-make-)
   - [Using Make 🧰](#using-make-)
     - [Make modules](#make-modules)
-      - [Load order](#load-order)
       - [Write a module](#write-a-module)
       - [Write a library](#write-a-library)
+      - [Set a module's image platform](#set-a-modules-image-platform)
       - [Add a service Makefile](#add-a-service-makefile)
       - [Directory contract](#directory-contract)
-      - [Why it works this way](#why-it-works-this-way)
       - [Rules and caveats](#rules-and-caveats)
       - [Root lifecycle target map](#root-lifecycle-target-map)
       - [Compose with root lifecycle targets](#compose-with-root-lifecycle-targets)
@@ -104,38 +103,6 @@ The template's own Docker targets follow the same rules. They live in the
 [docker.lib.mk](../../../scripts/docker/docker.lib.mk) library, which `init.mk`
 loads before anything else.
 
-#### Load order
-
-[init.mk](../../../scripts/init.mk) loads files in this fixed order:
-
-1. It locates itself from `MAKEFILE_LIST`, so every later path is relative to
-   `init.mk`, not to the directory you run `make` in.
-2. It loads `scripts/docker/docker.lib.mk`.
-3. It defines the shared settings and targets, including `include-once`.
-4. For a root Makefile only, it loads every other `*.mk` file under `scripts/`,
-   skipping `init.mk` itself and every `*.lib.mk` file. Make's `sort` orders
-   them by full path. A service Makefile skips this step.
-5. Make then reads the rest of the entry-point `Makefile`, including its
-   `include-once` calls.
-
-A file named with `include-once` loads at that point, unless it has already
-loaded. Discovery in step 4 skips a module that has already loaded.
-
-Make's `sort` compares full paths byte by byte. The files in one directory
-therefore sort together, and `scripts/a.mk` sorts before `scripts/a/00-first.mk`
-because `.` sorts before `/`:
-
-```text
-scripts/a.mk
-scripts/a/00-first.mk
-scripts/a/01-second.mk
-scripts/b.mk
-scripts/z/00-last.mk
-```
-
-A numeric prefix such as `00-` orders files within one directory only. It does
-not move `scripts/z/00-last.mk` ahead of `scripts/b.mk`.
-
 #### Write a module
 
 A module is any `*.mk` file under `scripts/` whose name does not end in
@@ -143,6 +110,12 @@ A module is any `*.mk` file under `scripts/` whose name does not end in
 appear in `make help`. A service Makefile must name a module before it can use
 it, see [Add a service Makefile](#add-a-service-makefile). The example below
 assumes you also create `scripts/backend/lambda-invoke.sh`.
+
+Use kebab-case for targets, prefix private targets with `_` and provide
+parameter descriptions and an `@Category` for `make help`. Keep recipes to five
+effective lines and delegate complex work to scripts. Discovery also loads test
+fixtures that match the module pattern. Name a fixture `*.lib.mk` or keep it
+outside `scripts/`.
 
 ```makefile
 # scripts/backend/backend.mk
@@ -179,10 +152,39 @@ path under `scripts/`:
 $(call include-once,backend/backend.lib.mk)
 ```
 
-`include-once` loads each path at most once per Make run, so several modules and
-Makefiles can name the same library. A library needs no include guard and can
-use any shell syntax in its recipes. The call expresses the dependency. Load
-order between modules does not.
+`include-once` loads each path at most once per Make run. Declare dependencies
+before using their variables or functions at parse time.
+
+#### Set a module's image platform
+
+Scope the platform to the module's target prefix and call Docker targets through
+recursive Make:
+
+```makefile
+# scripts/orders/orders.mk
+
+orders-%: DOCKER_PLATFORM := linux/arm64
+
+orders-image: # Build the Orders image @Build
+  $(MAKE) -C "$(CURDIR)" -f "$(MAKE_ENTRY_POINT)" docker-build DOCKER_IMAGE=orders docker_dir="$(REPOSITORY_ROOT_DIR)/services/orders"
+```
+
+The value applies to `orders-*` targets and their recursive Docker calls. Other
+modules keep their own platform or the default. A direct `docker-build` uses the
+default. A service Makefile must name the module for its targets to apply.
+
+| Source                | Example                                         | Applies to                             |
+| --------------------- | ----------------------------------------------- | -------------------------------------- |
+| The Make command line | `make orders-image DOCKER_PLATFORM=linux/s390x` | Every target, including module targets |
+| The module            | `orders-%: DOCKER_PLATFORM := linux/arm64`      | That module's targets                  |
+| The environment       | `DOCKER_PLATFORM=linux/s390x make docker-build` | Targets without a module platform      |
+| `docker.lib.mk`       | `DOCKER_PLATFORM ?= linux/amd64`                | Every other target                     |
+
+An environment variable does not change a module's platform. Use the command
+line for a one-off override. Do not assign `DOCKER_PLATFORM` globally in a
+module, which affects other targets and replaces their recursive values. Do not
+add Docker targets as prerequisites. Make runs a prerequisite at most once per
+command, with the platform and image of the first target that needs it.
 
 Load modules and libraries with `include-once`, never with a plain `include`. A
 plain `include` does not record the file, so a later `include-once` of the same
@@ -271,41 +273,6 @@ repository root and its recipes do not change directory first.
 `REPOSITORY_ROOT_DIR` and `REPOSITORY_SCRIPTS_DIR` are the absolute paths of the
 repository root and its `scripts/` directory.
 
-#### Why it works this way
-
-- **Plain `*.mk` names.** An engineer adds `backend.mk` and it works. There is
-  no special suffix to learn, and the name matches every other Make project.
-- **Explicit libraries.** Automatic loading is convenient for entry points but
-  hides dependencies. A `*.lib.mk` file loads only where an `include-once` call
-  names it, so the dependency stays visible in the code that needs it.
-- **The root loads every module, a service names its own.** The root Makefile
-  serves the whole repository, so a module adds its targets and lifecycle
-  prerequisites there without anyone editing the root Makefile. A service
-  Makefile serves one service, so it loads only the modules it names. A missing
-  name fails with `No rule to make target`, rather than running another
-  service's work in the wrong directory.
-- **Docker first, by name.** Template libraries load before any module. A module
-  can therefore read a Docker variable, such as `DOCKER_IMAGE`, while Make reads
-  the module. Adding a prerequisite, such as `docker-build: backend-generate`,
-  works in any load order.
-- **Full-path sorting.** Make's `sort` compares bytes, not locale rules, so
-  every machine and CI runner loads the same order.
-- **One location for modules.** Searching only `scripts/` keeps discovery fast
-  and predictable. Application directories stay free of hidden Make side effects
-  and opt in through their own `Makefile`.
-- **Self-located, relative includes.** `init.mk` finds its files from
-  `MAKEFILE_LIST`, not the current directory, so it loads from any service. It
-  includes them by relative path, because Make splits file lists on spaces. The
-  Make files therefore still load when the directory that holds the repository
-  has a space in its path.
-- **`include-once` instead of include guards.** An include guard wraps a whole
-  file in a Make conditional. When Make skips that block, it reads a recipe line
-  that starts with a shell `else` as a Make `else` and stops. `include-once`
-  records each loaded path instead, so libraries need no guard. Only `init.mk`
-  keeps one, because a Makefile includes it before `include-once` exists. A
-  repeated include of `init.mk` is a silent no-op rather than an error, so a
-  harmless repeat does not break every command.
-
 #### Rules and caveats
 
 - All targets and variables share one namespace across modules, libraries and
@@ -322,19 +289,10 @@ repository root and its `scripts/` directory.
   file with `include-once` above the first line that uses them. Recipes can use
   any target or variable that has loaded, because all files load before any
   target runs.
-- Naming `docker/docker.lib.mk` with `include-once`, or including `init.mk`
-  again, is a no-op, because both have already loaded. Leave such lines out so
-  the load order stays easy to read.
-- In `init.mk`, no recipe line may start with a Make conditional keyword such as
-  `ifdef`, `ifeq`, `else` or `endif`, because of its include guard. Use an early
-  `exit`, or keep `else` on the same line as other shell code. The loader tests
-  include `init.mk` twice to catch this. Other Make files have no such limit.
 - For a root Makefile, every `*.mk` file under `scripts/` loads, including
   symlinked files and files in test directories. `find` does not enter symlinked
   directories, so modules inside one do not load. Name a fixture `*.lib.mk` or
   keep it outside `scripts/`.
-- Sorting is by byte. `10-` sorts before `9-`, and uppercase before lowercase.
-  Use zero-padded prefixes such as `00-` and `01-`, and lowercase names.
 - Ordering is not dependency management. Name the file you need with
   `include-once`.
 - A malformed module stops every `make` command of a root Makefile, including
@@ -529,9 +487,10 @@ The shared Git recipe always covers the whole repository, also when a service
 Makefile runs it. It prints `Git cleanup covers the whole repository at <path>`
 before it previews or deletes anything.
 
-Preview the commands from every recipe with `make -n clean` before running
-cleanup. Check any project modules too. `CONFIRM` is not a preview switch for
-the whole target.
+Inspect project-added cleanup recipes before using `make -n clean`. Recursive
+Make recipes can execute even under `-n`, so a dry-run is not a guarantee of no
+side effects. `CONFIRM` controls only the shared Git recipe, not the whole
+target.
 
 ### Git cleanup options
 
@@ -554,7 +513,7 @@ The following examples assume the `my-shiny-app` image directory from
 also runs the Docker cleanup described below. `dir` selects the image directory
 only. Git cleanup still covers the repository.
 
-Inspect the commands without executing the cleanup recipes:
+Preview the commands after checking recursive and project-added recipes:
 
 ```shell
 make -n clean DOCKER_IMAGE=my-shiny-app dir=infrastructure/images/my-shiny-app
@@ -607,15 +566,10 @@ At the repository root with `DOCKER_IMAGE` set, that is
 in, where generated files with the names above will be removed. A missing image
 directory fails the Docker recipe before the Git cleanup runs.
 
-To run just the image cleanup, call the internal wrapper explicitly:
-
-```shell
-make _docker docker_fn=clean DOCKER_IMAGE=my-shiny-app dir=infrastructure/images/my-shiny-app
-```
-
-This command acts immediately and does not use the Git cleanup options. Compose
-has its own `make docker-compose-clean` target, which removes the selected
-stack's containers and network while retaining volumes. It does not run through
+For image-only cleanup, see
+[Build Docker images](Build_Docker_images.md#image-cleanup). Compose has its own
+`make docker-compose-clean` target, which removes the selected stack's
+containers and network while retaining volumes. It does not run through
 `make clean`. See
 [Run services with Docker Compose](Run_Docker_Compose_services.md).
 
@@ -679,15 +633,16 @@ Choose the form by the scope the variable needs. Prefer Bash built-ins, and use
 | Scope                                               | Use                         | Example                                                                            |
 | --------------------------------------------------- | --------------------------- | ---------------------------------------------------------------------------------- |
 | One command, function or script                     | `VAR=value` prefix          | `check=all ./scripts/quality/check-file-format.sh`                                 |
-| The rest of the script, function or Make recipe     | `unset -v VAR`              | `unset -v QUALITY_GATE_RESULT_FILE` in [tests.mk](../../../scripts/tests/tests.mk) |
+| Remove a variable from the current shell            | `unset -v VAR`              | `unset -v QUALITY_GATE_RESULT_FILE` in [tests.mk](../../../scripts/tests/tests.mk) |
 | Every later child process                           | `export VAR=value`          | `export LC_ALL=C` in [test.lib.sh](../../../scripts/tests/test.lib.sh)             |
 | Remove a variable for one child process only        | `env -u VAR command`        | `env -u GIT_GLOB_PATHSPECS git ls-files`                                           |
 | Start one child process with an empty environment   | `env -i PATH="$PATH" ...`   | Hermetic toolchain tests                                                           |
 | A program started by a wrapper that takes a command | `wrapper env VAR=value ...` | `test-capture env FORCE_USE_DOCKER=true ./scripts/...`                             |
 
 For the wrapper case, `env` keeps the assignment next to the program that
-receives it. A Bash function called through a wrapper runs in the same shell, so
-use the prefix form there, for example `dir=. test-capture docker-build`.
+receives it. For a Bash function, use the prefix form, for example
+`dir=. test-capture docker-build`. `test-capture` runs the function in a
+subshell, so its variable and directory changes do not persist.
 
 By convention we use uppercase variables for global settings that you would
 ordinarily associate with environment variables. We use lower-case variables as
@@ -698,13 +653,17 @@ The command `set -euo pipefail` is commonly used in the Bash scripts, to
 configure the behavior of the script in a way that makes it more robust and
 easier to debug. Here is a breakdown of each option switch:
 
-- `-e`: Ensures that the script exits immediately if any command returns a
-  non-zero exit status.
+- `-e`: Exits on unexpected command failures, except in contexts where Bash
+  suppresses errexit, such as some conditional lists.
 - `-u`: Makes the script exit if there is an attempt to use an uninitialised
   variable.
 - `-o pipefail`: ensures that if any command in a pipeline fails (i.e., returns
   a non-zero exit status), then the entire pipeline will return that non-zero
   status. By default, a pipeline returns the exit status of the last command.
+
+Use [`test-capture`](Write_and_run_Bash_tests.md#capture-expected-failures-) for
+expected failures rather than wrapping test functions in `if`, `!`, `&&` or
+`||`, which can suppress errexit.
 
 ## Make and Bash working together 🔗
 
@@ -768,27 +727,8 @@ Make recipes and shell orchestration.
 
 ### Scripts
 
-Most scripts provided with this template run their tools in pinned Docker
-containers by default. This limits access to the host's files and network. To
-use a native tool instead, set `FORCE_USE_DOCKER=false`. Native mode has the
-user's full access and is not recommended for repository quality checks. For
-example:
-
-```shell
-FORCE_USE_DOCKER=false scripts/quality/check-shell-lint.sh
-```
-
-The same variable works for Make targets and shell profiles. For a CI composite
-action, set `FORCE_USE_DOCKER=false` in `.github/actions/<check>/action.yaml`
-and make the native tool available on the runner. This is not recommended. The
-pipeline-contract and security-readiness checks always run natively. Security
-readiness warns once, but does not fail, when native mode is selected.
-
-Combine the opt-out with `VERBOSE` to see the execution details:
-
-```shell
-VERBOSE=1 FORCE_USE_DOCKER=false scripts/quality/check-shell-lint.sh
-```
+For execution modes, host access and native-tool prerequisites, see
+[Use native tools or Docker](Run_and_configure_quality_checks.md#use-native-tools-or-docker-).
 
 ### Diagnostics
 
@@ -826,19 +766,12 @@ Some output is deliberately not a diagnostic:
 - Report rows on stdout, such as `make toolchain-verify-gnu` results and the
   test runner summary. A single diagnostic follows them when they fail.
 - `PREREQUISITE:` lines, which the test runner and the quality gate parse.
-- Workflow steps that run before checkout, or that never run outside GitHub
-  Actions. They write `::error::` directly, because the library is not available
-  or adds nothing there.
 
 ### Shell lint
 
-`make lint-shell` runs ShellCheck over every shell script known to Git, like the
-other checks. Set `check=staged-changes`, `check=working-tree-changes` or
-`check=branch` to lint only the changed scripts. Each changed, deleted or
-renamed script also brings in the scripts that name it and the scripts those
-name, so ShellCheck sees the same source context as a full run. A change to a
-`.shellcheckrc` file or to `mise.toml`, which pins ShellCheck, lints every
-script.
+`make lint-shell` runs ShellCheck and the comment-length check. See
+[Choose which files to check](Run_and_configure_quality_checks.md#choose-which-files-to-check-)
+for scoped selection and dependency expansion.
 
 The wrapper passes `-P SCRIPTDIR` so sourced libraries can be resolved relative
 to the checked script. It leaves ShellCheck's normal configuration discovery
@@ -864,18 +797,19 @@ shellcheck -- scripts/quality/check-shell-lint.sh
 
 ### Debugging
 
-To assist in investigating scripting issues, the `VERBOSE` variable is available
-for both Make and Bash scripts. If it is set to `true` or `1`, it prints all the
-commands that the script executes to stderr. Here is how to use it:
+Set `VERBOSE=true` to see the commands run by Make or Bash.
 
-for Make targets
+For Make targets:
 
 ```shell
-VERBOSE=1 make docker-example-build
+VERBOSE=true make lint-shell
 ```
 
-for Bash scripts
+For Bash scripts:
 
 ```shell
-VERBOSE=1 scripts/quality/check-shell-lint.sh
+VERBOSE=true scripts/quality/check-shell-lint.sh
 ```
+
+Verbose output can include command arguments. Use synthetic data and review logs
+before sharing them.

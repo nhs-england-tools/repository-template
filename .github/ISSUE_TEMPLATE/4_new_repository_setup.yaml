@@ -31,12 +31,12 @@ body:
         - label: Extend format and lint with project checks. Attach fast tests to test and slower tests to test-slow from repository Make modules. Keep the existing formatting, checks and Bash tests.
         - label: Review dependency sources, Dependabot, cooldown and update ownership using docs/guides/template/Update_Dependencies.md. Record project-specific changes.
         - label: Configure the required SonarQube Cloud integration using docs/guides/template/Configure_SonarQube_Cloud.md. Verify a pull request scan and quality gate result.
-        - label: Configure the Power Automate flows and the TEAMS_NOTIFICATION_ALERTS_WEBHOOK_URL and TEAMS_NOTIFICATION_UPDATES_WEBHOOK_URL Actions secrets as recommended in docs/guides/template/Configure_pipeline_notifications.md. For a single channel, set only the alerts secret. Verify delivery for pipeline failures, recovery and release outcomes.
+        - label: Configure notifications using docs/guides/template/Configure_pipeline_notifications.md. Record the direct webhook test and the next expected pipeline delivery in each configured channel, or an approved exception. Do not create a failure, publish or deploy just to test.
   - type: checkboxes
     id: approval
     attributes:
       label: Review before closing
-      description: Keep this issue open until the setup pull request has the relevant approvals.
+      description: Keep this issue open until the setup pull request has the relevant approvals and completion evidence or documented approved exceptions.
       options:
         - label: Record the CODEOWNERS, security settings and ruleset results in the setup pull request, including a test pull request that the ruleset blocks.
         - label: A project maintainer has reviewed and approved the setup pull request.

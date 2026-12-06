@@ -11,11 +11,11 @@
 
 ## Overview 🧭
 
-The [test workflow](../../../.github/workflows/stage-2-test.yaml) runs a
-SonarQube Cloud scan when the token and both variables are available. The
-`🔬 Perform static analysis` job reports success when the scan is not
-configured. When configured, it waits for the quality gate and fails if the gate
-fails.
+When the test job passes, the
+[test workflow](../../../.github/workflows/stage-2-test.yaml) runs
+`🔬 Perform static analysis` if the token and both variables are available and
+analysis is enabled. It waits for the quality gate and fails if the gate fails.
+Missing configuration produces a successful skip, not a successful scan.
 
 The scan runs on pull requests, which adds pull request decoration, and on
 pushes to `main`, which updates the `main` branch analysis. It does not run for
@@ -43,16 +43,16 @@ SonarQube Cloud, for example
 | `SONAR_PROJECT_KEY`      | Variable                      | The SonarQube Cloud project key                            |
 | `SONAR_ORGANISATION_KEY` | Variable                      | The SonarQube Cloud organisation key                       |
 
-`SONAR_ORGANISATION_KEY` is shared by all repositories in a GitHub
-organisation, so admins will most likely provide it as an organisation-level
-Actions variable. If it is available to this repository, there is no need to
-set a duplicate repository-level variable.
+`SONAR_ORGANISATION_KEY` is shared by all repositories in a GitHub organisation,
+so admins will most likely provide it as an organisation-level Actions variable.
+If it is available to this repository, there is no need to set a duplicate
+repository-level variable.
 
-`SONAR_PROJECT_KEY` must follow SonarQube Cloud's default project-key pattern
-for GitHub repositories: `<GitHub organisation name>_<GitHub repository
-name>`. The first part is the GitHub organisation name from the repository URL.
-Both parts must match their GitHub names exactly, including case. For example,
-this repository's key is `nhs-england-tools_repository-template`.
+This workflow requires `SONAR_PROJECT_KEY` to follow the pattern
+`<GitHub organisation name>_<GitHub repository name>`. The first part is the
+GitHub organisation name from the repository URL. Both parts must match their
+GitHub names exactly, including case. For example, this repository's key is
+`nhs-england-tools_repository-template`.
 
 > [!WARNING]
 >
@@ -104,9 +104,9 @@ secrets from them.
 
 ## Disable analysis across the organisation 🔌
 
-If the SonarQube Cloud subscription is suspended every configured scan fails and
-blocks merges. Organisation admins can switch analysis off for all repositories
-that use this workflow without changing their code.
+If a SonarQube Cloud service or subscription problem makes configured scans fail
+and block merges, organisation admins can temporarily disable analysis for
+repositories using this workflow without changing their code.
 
 | Name             | GitHub setting                                         | Value                                        |
 | ---------------- | ------------------------------------------------------ | -------------------------------------------- |
@@ -135,8 +135,8 @@ gh variable set SONAR_DISABLED --org <organisation> --visibility all --body fals
 While analysis is disabled, the **🔬 Perform static analysis** job still runs
 and passes, so required checks do not block merges. It skips the scan and shows
 the warning `Sonar is disabled by the SONAR_DISABLED variable`. Other jobs are
-not affected. The change applies to workflow runs that start after it. Re-run
-failed jobs to pick it up.
+not affected. Start a new applicable workflow run to confirm the variable
+change.
 
 > [!WARNING]
 >

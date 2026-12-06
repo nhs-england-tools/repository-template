@@ -5,7 +5,7 @@
   - [Trust boundaries 🧱](#trust-boundaries-)
   - [GitHub Actions 🤖](#github-actions-)
     - [Publish and deploy](#publish-and-deploy)
-  - [Security readiness](#security-readiness)
+  - [Security readiness 🛡](#security-readiness-)
     - [Run the check](#run-the-check)
     - [Workflow and action rules](#workflow-and-action-rules)
     - [CODEOWNERS review date](#codeowners-review-date)
@@ -55,20 +55,21 @@ authentication, data handling, network exposure and deployment controls.
 
 Every [workflow](../../../.github/workflows/) sets `permissions: {}`, so each
 job starts with no `GITHUB_TOKEN` permissions and declares the ones it needs.
-Most jobs need only `contents: read`. The `publish` job holds the only write
-permission, `contents: write`, which `gh release create` needs. It does not
-check out the repository, so no repository code runs with that token.
+Most jobs need only `contents: read`. The `publish` job has the sole approved
+`contents: write` grant. It checks out the merged commit, installs tools and
+runs `make publish` alongside release creation. Review added publishing code
+because it runs in a write-enabled job.
 
 ### Publish and deploy
 
 [cicd-2-publish.yaml](../../../.github/workflows/cicd-2-publish.yaml) runs
-`gh release create` with `--repo "$GITHUB_REPOSITORY"`, so the publish job needs
-no checkout. [cicd-3-deploy.yaml](../../../.github/workflows/cicd-3-deploy.yaml)
-requires a `tag` input with no default. It rejects `latest`, checks the value
-with `git check-ref-format` and checks out `refs/tags/<tag>` instead of the
-default branch. A valid ref name does not prove that the tag exists or that it
-cannot move. Protect release tags and restrict who can run the deploy workflow
-in the repository settings. Only one deployment runs at a time, and a running
+`gh release create` with `--repo "$GITHUB_REPOSITORY"`.
+[cicd-3-deploy.yaml](../../../.github/workflows/cicd-3-deploy.yaml) requires a
+`tag` input with no default. It rejects `latest`, checks the value with
+`git check-ref-format` and checks out `refs/tags/<tag>` instead of the default
+branch. A valid ref name does not prove that the tag exists or that it cannot
+move. Protect release tags and restrict who can run the deploy workflow in the
+repository settings. Only one deployment runs at a time, and a running
 deployment is never cancelled. At most one more waits behind it. When another
 deployment starts, GitHub cancels the one that is waiting and queues the new
 one.
@@ -76,7 +77,7 @@ one.
 The build, publish, deploy and acceptance steps are template placeholders.
 Implement and review them before relying on them.
 
-## Security readiness
+## Security readiness 🛡
 
 The engineering dashboard reports security readiness across repositories. The
 template implements the checks that can run quickly against tracked files
@@ -120,7 +121,8 @@ require:
 - `permissions: {}` at workflow level and a permissions mapping on every job. A
   job may hold a write permission only when
   [security-readiness.yaml](../../../scripts/config/security-readiness.yaml)
-  approves it for that workflow and job.
+  records a reviewed approval for that workflow and job. The entry grants
+  nothing. The job must still declare the permission.
 - No `pull_request_target` or `workflow_run` trigger, and no `secrets: inherit`
   on a reusable workflow call. Pass only the named secrets that are needed.
 - Secrets only in step environments, not in workflow, job, container or service
@@ -146,19 +148,23 @@ require:
 - Quoted paths where a `run` script writes to a GitHub Actions file, as in
   `>> "$GITHUB_OUTPUT"` or `tee -a "$GITHUB_OUTPUT"`. The check covers
   `GITHUB_OUTPUT`, `GITHUB_ENV`, `GITHUB_PATH`, `GITHUB_STEP_SUMMARY` and
-  `GITHUB_STATE`. It skips full-line comments outside single- and
-  double-quoted strings. It is not a shell parser, so more complex quoting can
-  still cause missed writes or false reports. Nothing runs ShellCheck on `run`
-  scripts, so keep them short and move logic into a script under `scripts/`.
-- The five container-based quality actions default to
-  `FORCE_USE_DOCKER=true`. A consistent `false` setting warns without failing.
-  Missing or mixed settings fail. Their jobs cannot use `jdx/mise-action`. A
-  native opt-out needs the tools already installed on the runner. See
+  `GITHUB_STATE`. It skips full-line comments outside single- and double-quoted
+  strings. It is not a shell parser, so more complex quoting can still cause
+  missed writes or false reports. Nothing runs ShellCheck on `run` scripts, so
+  keep them short and move logic into a script under `scripts/`.
+- The five container-based quality actions default to `FORCE_USE_DOCKER=true`. A
+  consistent `false` setting warns without failing. Missing or mixed settings
+  fail. Their jobs cannot use `jdx/mise-action`. A native opt-out needs the
+  tools already installed on the runner. See
   [Tool containers](#tool-containers-).
 
 The workflow rules in the jq module include passing and failing examples. To
 change a rule, update its tests and explain the risk in review. Do not bypass
 the governance checks.
+
+Workflow steps that run before checkout, or only in GitHub Actions, can write
+`::error::` directly when the shared diagnostic library is unavailable or adds
+nothing.
 
 ### CODEOWNERS review date
 
@@ -185,11 +191,6 @@ matches the security readiness check on the engineering dashboard. Warnings
 appear on stderr and as GitHub Actions annotations in CI. To resolve a warning
 or failure, review the ownership team and update the date. Do not extend the
 date without reviewing ownership.
-
-An entry in
-[security-readiness.yaml](../../../scripts/config/security-readiness.yaml) names
-a workflow file, a job and a permission. It records a reviewed approval and
-grants nothing, so the job must still declare the permission.
 
 ### Fix a failing check
 
@@ -232,8 +233,8 @@ staged versions. Its rules are:
   failing. A missing key means `nhs`, and any other value is an error.
 - **Contribution guide:** A tracked `CONTRIBUTING.md` must not be empty.
 - **Document selection:** For the contribution guide and code of conduct, the
-  check selects the first tracked file in `.github`, the root, then `docs`.
-  For the security policy, it selects the root, `.github`, then `docs`.
+  check selects the first tracked file in `.github`, the root, then `docs`. For
+  the security policy, it selects the root, `.github`, then `docs`.
 - **Adoption TODOs:** `TODO:` markers in the tracked root `Makefile` and
   `README.md`, and the selected `CODE_OF_CONDUCT.md`, `CONTRIBUTING.md` and
   `SECURITY.md`, warn without failing. Resolve TODOs before adopting the
@@ -264,8 +265,9 @@ the security readiness check described above.
 
 ### Engineering dashboard checks
 
-These are the 17 security readiness checks. The online checks remain on the
-engineering dashboard and are not local or CI API calls in this template.
+These are documented central security readiness requirements. Their current
+dashboard behaviour has not been verified by the local checks. The online checks
+are not local or CI API calls in this template.
 
 | Security readiness check                | Local feedback or engineering dashboard requirement                                                                                                        |
 | --------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -341,13 +343,13 @@ Container-capable checks use their pinned Docker images by default, even when a
 native tool is installed. `FORCE_USE_DOCKER=false` opts out when the native tool
 is available. This is not recommended because native tools have the user's or
 runner's access to files and the network. The pipeline-contract and
-security-readiness checks always run natively. Security readiness warns,
-without failing, when the opt-out is set.
+security-readiness checks always run natively. Security readiness warns, without
+failing, when the opt-out is set.
 
 The Gitleaks, EditorConfig Checker, markdownlint, Lychee, ShellCheck and
 Hadolint containers run with `--network none` and mount the checkout read-only.
-A compromised dependency in one of these images cannot send data over the
-network or change the working tree. Lychee also has
+These settings constrain normal container operations. They do not make untrusted
+code safe or protect against every runtime failure. Lychee also has
 `offline = true` in [lychee.toml](../../../scripts/config/lychee.toml), so it
 checks local links only, natively or in Docker.
 
@@ -366,8 +368,8 @@ This containment has limits:
 In the commit-stage workflow, the `scan-secrets`, `check-file-format`,
 `check-markdown-format`, `check-markdown-links` and `check-shell-lint` actions
 set `FORCE_USE_DOCKER=true` by default, and their jobs do not install tools with
-mise. Security readiness allows a consistent false opt-out with one warning,
-and rejects missing or mixed settings. Make-driven checks also default to
+mise. Security readiness allows a consistent false opt-out with one warning, and
+rejects missing or mixed settings. Make-driven checks also default to
 containers. These jobs have only `contents: read`, do not keep checkout
 credentials and pass no secrets or tokens into the containers. The
 pipeline-contract and security-readiness jobs run natively with the `yq` and

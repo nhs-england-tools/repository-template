@@ -15,10 +15,9 @@
 
 ## Overview 🧭
 
-The CI/CD workflows send status notifications to Microsoft Teams.
-They help the team spot a broken trunk and see when a release is published or
-deployed. This guide is for engineers who configure the repository and the
-channel connection.
+The CI/CD workflows send status notifications to Microsoft Teams. They help the
+team spot a broken trunk and see when a release is published or deployed. This
+guide is for engineers who configure the repository and the channel connection.
 
 Configure one channel for all messages or separate alerts and updates:
 
@@ -30,9 +29,9 @@ Configure one channel for all messages or separate alerts and updates:
 | Neither            | Not sent                | Not sent                     |
 
 Use the alerts channel for failures and recoveries so the team can see when an
-alert is resolved. Team members can mute the updates channel if they do not
-want routine release messages. If only the updates secret is set, all messages
-go there and the pipeline warns that alerts may reach a muted channel.
+alert is resolved. Team members can mute the updates channel if they do not want
+routine release messages. If only the updates secret is set, all messages go
+there and the pipeline warns that alerts may reach a muted channel.
 
 The template's notification jobs report these events:
 
@@ -43,33 +42,31 @@ The template's notification jobs report these events:
   request is merged.
 - The deploy workflow reports failures and successful deployments.
 
-A cancelled workflow does not notify. A job that fails or is cancelled within a
-run that continues can produce a failure notification. For trunk notifications,
-the script checks recent completed runs of the same workflow, branch and event.
-It suppresses an older run's notification when a newer success or failure has
-already completed, and skips cancelled runs when finding a broken streak.
+A cancelled workflow does not notify. A failed or cancelled job can produce a
+failure message if the workflow continues. For `main`, an older run is silent
+when a newer completed success or failure is visible to the status script.
+Failed lookups or the limited recent-run window can affect this decision. See
+the
+[contributor response policy](../../../.github/CONTRIBUTING.md#when-main-is-broken-).
 
 ### How it is implemented
 
 Each pipeline calls the reusable
 [notification workflow](../../../.github/workflows/notify-pipeline-status.yaml)
 after its other jobs. The
-[status script](../../../scripts/cicd/notify-pipeline-status.sh) reads their
-results, looks up failed jobs and commit details through the GitHub CLI, and
-decides whether to report failure, recovery, success or nothing. The
-[jq renderer](../../../scripts/cicd/notify-pipeline-status.jq) builds the message
-and removes Markdown and invisible characters from untrusted values. The script
-writes the message to the GitHub Actions step summary.
+[status script](../../../scripts/cicd/notify-pipeline-status.sh) decides what to
+report and writes the message to the GitHub Actions step summary.
 
 The workflow uses the pinned
 [notify-msteams-action](https://github.com/nhs-england-tools/notify-msteams-action)
 to send an Adaptive Card to a Power Automate webhook. The flow forwards the card
-to the chosen Teams channel. GitHub API access uses the workflow's `GITHUB_TOKEN`
-with `actions: read` and `contents: read`. No personal access token is needed.
+to the chosen Teams channel. GitHub API access uses the workflow's
+`GITHUB_TOKEN` with `actions: read` and `contents: read`. No personal access
+token is needed.
 
 Without either webhook secret, a reportable run writes its summary and warns
-that the team was not notified. A failed Teams delivery step does not change
-the pipeline result. A green pipeline is therefore not proof that a notification
+that the team was not notified. A failed Teams delivery step does not change the
+pipeline result. A green pipeline is therefore not proof that a notification
 arrived.
 
 ## Before you start 📋
@@ -79,8 +76,8 @@ You need:
 - Access to Power Automate in the **NHSE Dev** environment, with permission to
   create a cloud flow and use the Microsoft Teams connector.
 - A Teams account that can post to the destination team and channel. Use a
-  standard channel for this setup. The Teams connector documents limitations
-  for private channels.
+  standard channel for this setup. The Teams connector documents limitations for
+  private channels.
 - Permission to create a GitHub Actions repository secret, or help from a
   repository administrator.
 - Bash or zsh and `curl` for the optional direct webhook test.
@@ -111,11 +108,9 @@ destination is unavailable.
    `repository-template pipeline notifications`.
 4. Under **Choose how to trigger this flow**, select **When a Teams webhook
    request is received**, then select **Create**. Do not choose a generic HTTP
-   trigger or a legacy Incoming Webhook connector.
-5. If the **New designer** toggle is available, turn it off to follow the
-   original setup. Labels and dynamic content controls can differ in the new
-   designer, but the trigger and card mapping below are the same.
-6. Open the trigger and set **Who can trigger the flow?** to **Anyone**. The
+   trigger or a legacy Incoming Webhook connector. Labels and dynamic content
+   controls can differ between designers.
+5. Open the trigger and set **Who can trigger the flow?** to **Anyone**. The
    GitHub action sends a JSON POST without a Microsoft Entra bearer token.
    Tenant-only authentication would require a different sender configuration.
 
@@ -128,8 +123,8 @@ destination is unavailable.
 4. Set **Team** to **[Your Team]** then select the destination **Channel**.
 5. In **Adaptive Card**, open dynamic content using the lightning bolt icon or
    **Add dynamic content**. Select **Adaptive Card** from the webhook trigger.
-   If Power Automate creates an **Apply to each** loop for the attachments,
-   keep the posting action inside it.
+   If Power Automate creates an **Apply to each** loop for the attachments, keep
+   the posting action inside it.
 
 The incoming request contains an `attachments` array. The posting action needs
 the card object inside each attachment's `content`, not the complete request
@@ -146,9 +141,9 @@ posting actions. Do not type the words `Adaptive Card` as literal text, and do
 not paste a fixed test card into the field. The flow must forward the card sent
 by GitHub.
 
-Select **Save**, resolve any connection or validation errors, then reopen
-**When a Teams webhook request is received**. Copy its **HTTP POST URL**. The
-URL is generated after saving. Confirm that the flow is turned on.
+Select **Save**, resolve any connection or validation errors, then reopen **When
+a Teams webhook request is received**. Copy its **HTTP POST URL**. The URL is
+generated after saving. Confirm that the flow is turned on.
 
 ## Test the webhook 🧪
 
@@ -188,16 +183,12 @@ curl --fail --silent --show-error \
 unset teams_webhook_url
 ```
 
-Expect an HTTP `2xx` response, commonly `202`, and a card saying **Power Automate
-webhook test** in the selected channel. In Power Automate, open the flow's
-**Run history** and confirm that both the trigger and posting action succeeded.
-An accepted request does not guarantee that the later Teams action succeeded.
-Do not add an `Authorization` header when the trigger is set to **Anyone**.
-
-The outer `message` and `attachments` fields form the webhook envelope. The
-inner `content` is the Adaptive Card. See the
-[Adaptive Card samples](https://adaptivecards.io/samples/) for other card layouts.
-You do not need to customise a card to enable the repository notifications.
+Expect an HTTP `2xx` response, commonly `202`, and a card saying **Power
+Automate webhook test** in the selected channel. In Power Automate, open the
+flow's **Run history** and confirm that both the trigger and posting action
+succeeded. An accepted request does not guarantee that the later Teams action
+succeeded. Do not add an `Authorization` header when the trigger is set to
+**Anyone**.
 
 ## Configure the GitHub secrets 🔐
 
@@ -207,7 +198,8 @@ You do not need to customise a card to enable the repository notifications.
 > channels:
 >
 > - `TEAMS_NOTIFICATION_ALERTS_WEBHOOK_URL`: failures and recoveries.
-> - `TEAMS_NOTIFICATION_UPDATES_WEBHOOK_URL`: successful publishes and deployments.
+> - `TEAMS_NOTIFICATION_UPDATES_WEBHOOK_URL`: successful publishes and
+>   deployments.
 >
 > This lets team members mute routine updates without missing alerts. If you
 > prefer one channel, set only `TEAMS_NOTIFICATION_ALERTS_WEBHOOK_URL`. Setting
@@ -243,8 +235,8 @@ In GitHub Actions, open the run and its notification job. Check the pipeline
 message in the step summary, then confirm that the **Notify Microsoft Teams**
 step ran rather than being skipped. Check Power Automate **Run history** and
 confirm that the corresponding card reached the intended channel. Follow the
-card's link to confirm that it points to the expected run or release.
-For a split setup, verify both channels using the next applicable outcomes.
+card's link to confirm that it points to the expected run or release. For a
+split setup, verify both channels using the next applicable outcomes.
 
 ## Maintain the integration 🔄
 
@@ -290,8 +282,8 @@ each flow only when no other repository relies on it.
   Check the webhook, connection and GitHub API error before retrying. Redact
   credentials before sharing diagnostics.
 - **A recovery or job detail is missing:** inspect warning annotations from the
-  status script. Failed GitHub lookups can reduce the message detail. Also check
-  the pinned action limitations described above.
+  status script. Failed GitHub lookups can omit recovery detection or reduce job
+  and commit details.
 
 For trigger authentication, request schemas and connector limitations, see the
 [Microsoft Teams connector reference](https://learn.microsoft.com/en-us/connectors/teams/#when-a-teams-webhook-request-is-received).

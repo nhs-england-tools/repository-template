@@ -3,6 +3,7 @@
 - [Sign Git commits 📝](#sign-git-commits-)
   - [Sign with GPG 🔑](#sign-with-gpg-)
     - [Generate GPG key](#generate-gpg-key)
+    - [Generate a P-256 key pair in batch mode](#generate-a-p-256-key-pair-in-batch-mode)
     - [Back up, import or remove a GPG key](#back-up-import-or-remove-a-gpg-key)
     - [Configure Git for GPG](#configure-git-for-gpg)
     - [Add the GPG key to GitHub](#add-the-gpg-key-to-github)
@@ -21,45 +22,100 @@ for account-specific requirements.
 
 > [!WARNING]
 >
-> A batch file containing a passphrase and a private-key export both contain
-> sensitive material. Keep them outside the repository, restrict access, and
-> remove or protect copies after use. `Expire-Date: 0` creates a key without an
-> expiry, and `git config --global` changes signing for all repositories. Choose
-> settings that meet your organisation's policy.
+> A private-key export contains sensitive material. Keep it outside the
+> repository, restrict access and protect copies. `git config --global` changes
+> signing for all repositories. Choose settings that meet your organisation's
+> policy.
 
 ## Sign with GPG 🔑
 
 ### Generate GPG key
 
-First check whether you already have a signing key:
+Install [GnuPG](https://www.gnupg.org/download/) first if `gpg --version` is not
+available.
+
+1. From your repository, check your Git committer email and list your GPG secret
+   keys:
+
+   ```shell
+   git config user.email
+   gpg --list-secret-keys --keyid-format LONG --fingerprint
+   ```
+
+   If you already have an available secret key with signing capability (`S`) and
+   the right email, use its primary fingerprint and skip to
+   [Configure Git for GPG](#configure-git-for-gpg).
+
+2. To create a key, start the interactive generator:
+
+   ```shell
+   gpg --full-generate-key
+   ```
+
+   For the NIST P-256 example below, run `gpg --expert --full-generate-key`
+   instead. GnuPG can hide that curve in the standard menu.
+
+   - Choose a signing-capable key type allowed by your organisation. For
+     example, if your policy calls for NIST P-256, choose **ECC (sign only)**
+     and then **NIST P-256**. Choose by label because menu numbers can vary. Git
+     signing does not need an encryption subkey.
+   - Set and confirm an expiry that meets your policy, for example `1y` for one
+     year. `0` means the key does not expire.
+   - Enter your name and your Git committer email. Use an email address verified
+     on your GitHub account. Confirm the identity before continuing.
+   - Enter and confirm a strong passphrase in the GnuPG prompt rather than
+     putting it in a command or file.
+
+3. List the key again, replacing `you@example.com` with the email you used:
+
+   ```shell
+   gpg --list-secret-keys --keyid-format LONG --fingerprint "you@example.com"
+   ```
+
+   Check for `S` on the `sec` (primary key) or `ssb` (subkey) line. For example,
+   a P-256 signing key with a one-year expiry might look like this:
+
+   ```text
+   sec   nistp256/0123456789ABCDEF 2026-01-01 [SC] [expires: 2027-01-01]
+         Key fingerprint = 0123 4567 89AB CDEF 0123  4567 0123 4567 89AB CDEF
+   uid                 [ultimate] Your Name <you@example.com>
+   ```
+
+   Copy the full primary fingerprint below `sec`, omitting spaces. Use that
+   fingerprint, not the key ID after the slash, when configuring Git and
+   exporting the public key below.
+
+### Generate a P-256 key pair in batch mode
+
+Use this alternative if you need an ECDSA P-256 primary key and an ECDH P-256
+encryption subkey without GnuPG prompts. The encryption subkey is not needed for
+Git signing. Use interactive generation for routine personal setup.
+
+> [!WARNING]
+>
+> The batch parameter file contains the passphrase in plain text. Its file
+> permissions do not protect it from shell history or session logging, and
+> interrupted execution can leave it on disk. Run this example with a real
+> passphrase only if your organisation permits this method and your session does
+> not record it. Never commit the edited example or parameter file.
+
+Replace the name, email and passphrase placeholders before running the example.
+Use your Git committer email verified on GitHub. `Expire-Date: 0` means the key
+does not expire. Set an expiry that meets your policy, such as `1y` for one
+year. The quoted `'EOF'` prevents the shell from expanding `$`, backticks and
+`$(...)` in the passphrase. GnuPG ignores leading and trailing spaces in the
+passphrase.
 
 ```shell
-gpg --list-secret-keys --keyid-format LONG
-```
-
-If you need a new key, generate it interactively and choose a passphrase and
-expiry when prompted. Do not put a passphrase in a command or temporary file:
-
-```shell
-gpg --full-generate-key
-```
-
-To create the original example's ECDSA P-256 primary key and ECDH P-256
-encryption subkey without prompts, use a GnuPG batch parameter file. Replace the
-name, email and passphrase before running this. `Expire-Date: 0` means the key
-does not expire. Change it to a duration such as `1y` if you want an expiry. The
-parameter file contains your passphrase in plain text until removed. The quoted
-`'EOF'` keeps the passphrase literal, so the shell does not expand `$`,
-backticks or `$(...)` in it. GnuPG ignores leading and trailing spaces in the
-passphrase:
-
-```shell
-USER_NAME="Your Name"
-USER_EMAIL="your.name@example.com"
-key_params="$(mktemp "${TMPDIR:-/tmp}/gpg-key.XXXXXXXX")"
-chmod 600 "$key_params"
-{
-  cat <<'EOF'
+(
+  set -eu
+  USER_NAME="Your Name"
+  USER_EMAIL="your.name@example.com"
+  key_params="$(mktemp "${TMPDIR:-/tmp}/gpg-key.XXXXXXXX")"
+  trap 'rm -- "$key_params"' EXIT
+  chmod 600 "$key_params"
+  {
+    cat <<'EOF'
 Key-Type: ECDSA
 Key-Curve: nistp256
 Subkey-Type: ECDH
@@ -67,45 +123,51 @@ Subkey-Curve: nistp256
 Expire-Date: 0
 Passphrase: replace-with-your-passphrase
 EOF
-  printf 'Name-Real: %s\nName-Email: %s\n' "$USER_NAME" "$USER_EMAIL"
-  echo '%commit'
-} > "$key_params"
-gpg --batch --pinentry-mode loopback --generate-key "$key_params"
-rm -- "$key_params"
+    printf 'Name-Real: %s\nName-Email: %s\n' "$USER_NAME" "$USER_EMAIL"
+    echo '%commit'
+  } > "$key_params"
+  gpg --batch --pinentry-mode loopback --generate-key "$key_params"
+)
 ```
 
-The second curve field is `Subkey-Curve`, not another `Key-Curve`. Do not run
-these commands with a real passphrase where your terminal history or session
-logs might capture it. If generation is interrupted, remove the parameter file
-before leaving the terminal. Check the key ID and fingerprint:
+The second curve field is `Subkey-Curve`, not another `Key-Curve`. The exit trap
+removes the temporary file on exit, including after a GnuPG error. If a forced
+stop leaves the file behind, remove it before leaving the terminal.
+
+List the key and both fingerprints, replacing `your.name@example.com` with the
+email you used:
 
 ```shell
-gpg --list-secret-keys --keyid-format LONG "$USER_EMAIL"
+gpg --list-secret-keys --keyid-format LONG --fingerprint \
+  --with-subkey-fingerprint "your.name@example.com"
 ```
 
-An ECDSA/ECDH key from this example has an output shape like this:
+An ECDSA/ECDH key pair from this example might look like this:
 
 ```text
 sec   nistp256/AAAAAAAAAAAAAAAA YYYY-MM-DD [SCA]
-  <primary-key-fingerprint>
+      Key fingerprint = <primary-key-fingerprint>
 uid   [ultimate] Your Name <your.name@example.com>
 ssb   nistp256/BBBBBBBBBBBBBBBB YYYY-MM-DD [E]
-  <subkey-fingerprint>
+      Key fingerprint = <subkey-fingerprint>
 ```
+
+Use the full primary fingerprint below `sec`, without spaces, when configuring
+Git or exporting the public key.
 
 ### Back up, import or remove a GPG key
 
-Make a portable backup if your key-transfer process requires one. Set `KEY_ID`
-to the primary key ID from the listing above. The second export contains your
-**private key**, not just its public half. `umask 077` creates that file
-readable only by you, and `chmod 600` also fixes a file left by an earlier
-export:
+Make a portable backup if your key-transfer process requires one. Set
+`KEY_FINGERPRINT` to the full primary fingerprint from the listing above. The
+second export contains your **private key**, not just its public half.
+`umask 077` creates that file readable only by you, and `chmod 600` also fixes a
+file left by an earlier export:
 
 ```shell
-KEY_ID=YOUR_KEY_ID
-gpg --list-secret-keys --keyid-format LONG "$KEY_ID"
-gpg --armor --export "$KEY_ID" > "$HOME/.gnupg/github-signing-key.pub.asc"
-(umask 077 && gpg --armor --export-secret-keys "$KEY_ID" > "$HOME/.gnupg/github-signing-key.private.asc")
+KEY_FINGERPRINT=YOUR_KEY_FINGERPRINT
+gpg --list-secret-keys --keyid-format LONG "$KEY_FINGERPRINT"
+gpg --armor --export "$KEY_FINGERPRINT" > "$HOME/.gnupg/github-signing-key.pub.asc"
+(umask 077 && gpg --armor --export-secret-keys "$KEY_FINGERPRINT" > "$HOME/.gnupg/github-signing-key.private.asc")
 chmod 600 "$HOME/.gnupg/github-signing-key.private.asc"
 ```
 
@@ -119,28 +181,26 @@ gpg --import /path/to/secure-backup.asc
 gpg --list-secret-keys --keyid-format LONG
 ```
 
-If you need to remove a key locally, first confirm the ID and that you have a
-usable backup. These commands delete the private key, then its public key from
-your local GnuPG keyring. They do not remove keys from your GitHub account:
+If you need to remove a key locally, first confirm the fingerprint and that you
+have a usable backup. These commands delete the private key, then its public key
+from your local GnuPG keyring. They do not remove keys from your GitHub account:
 
 ```shell
-KEY_ID=YOUR_KEY_ID
-gpg --delete-secret-keys "$KEY_ID"
-gpg --delete-keys "$KEY_ID"
+KEY_FINGERPRINT=YOUR_KEY_FINGERPRINT
+gpg --delete-secret-keys "$KEY_FINGERPRINT"
+gpg --delete-keys "$KEY_FINGERPRINT"
 ```
 
 ### Configure Git for GPG
 
-Replace `YOUR_KEY_ID` below with the long ID of the key you want to use. Git
-uses that key for future commits. The key's email identity must match your Git
-committer email and a verified email on your GitHub account. Check your Git
-identity with `git config user.email`. For an existing key with a different
+Replace `YOUR_KEY_FINGERPRINT` below with the full primary fingerprint. Git uses
+that key for future commits. For an existing key with a different email
 identity, see GitHub's
 [email association guidance](https://docs.github.com/en/authentication/managing-commit-signature-verification/associating-an-email-with-your-gpg-key).
 
 ```shell
 git config --global gpg.format openpgp
-git config --global user.signingkey YOUR_KEY_ID
+git config --global user.signingkey YOUR_KEY_FINGERPRINT
 git config --global commit.gpgsign true
 ```
 
@@ -150,7 +210,7 @@ Export the **public** key to your terminal for the GitHub website. Never upload
 the private-key backup:
 
 ```shell
-gpg --armor --export YOUR_KEY_ID
+gpg --armor --export YOUR_KEY_FINGERPRINT
 ```
 
 1. Open your GitHub profile menu and select **Settings**.
@@ -165,7 +225,7 @@ a public-key file, so export one if you have not already done so:
 
 ```shell
 gh auth refresh -h github.com -s write:gpg_key
-gpg --armor --export YOUR_KEY_ID > "$HOME/.gnupg/github-signing-key.pub.asc"
+gpg --armor --export YOUR_KEY_FINGERPRINT > "$HOME/.gnupg/github-signing-key.pub.asc"
 gh gpg-key add "$HOME/.gnupg/github-signing-key.pub.asc" --title "My signing key"
 ```
 
@@ -186,9 +246,10 @@ set for each new terminal. On macOS, if GnuPG needs a graphical passphrase
 prompt, find an installed pinentry program with `command -v pinentry-mac` and
 set `pinentry-program` to its full path in `$HOME/.gnupg/gpg-agent.conf`.
 
-To cache the GPG signing passphrase for up to three hours, set these options in
-`$HOME/.gnupg/gpg-agent.conf`. Edit existing entries instead of adding
-duplicates. A longer cache increases the time an unlocked key is available:
+If your policy allows caching, to cache the GPG signing passphrase for up to
+three hours, set these options in `$HOME/.gnupg/gpg-agent.conf`. Edit existing
+entries instead of adding duplicates. A longer cache increases the time an
+unlocked key is available:
 
 ```text
 default-cache-ttl 10800
@@ -200,9 +261,6 @@ Stop the agent after changing the file. GnuPG restarts it on the next use:
 ```shell
 gpgconf --kill gpg-agent
 ```
-
-`git config --global credential.helper cache` is a separate optional setting for
-Git authentication credentials. It does not cache your GPG signing passphrase.
 
 ## Sign with SSH 🔐
 

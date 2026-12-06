@@ -2,12 +2,12 @@
 
 - [Run and configure quality checks ✅](#run-and-configure-quality-checks-)
   - [Overview 🧭](#overview-)
+  - [Prerequisites 📋](#prerequisites-)
+  - [Choose a command 🧭](#choose-a-command-)
   - [Why the checks are built in 🧠](#why-the-checks-are-built-in-)
     - [Feedback, constraint and guidance](#feedback-constraint-and-guidance)
     - [Built for agentic development](#built-for-agentic-development)
     - [One check, every stage](#one-check-every-stage)
-  - [Prerequisites 📋](#prerequisites-)
-  - [Choose a command 🧭](#choose-a-command-)
   - [Choose which files to check 📂](#choose-which-files-to-check-)
   - [Configure rules and exclusions 🔧](#configure-rules-and-exclusions-)
   - [Use native tools or Docker 🐳](#use-native-tools-or-docker-)
@@ -15,80 +15,88 @@
 
 ## Overview 🧭
 
-This guide explains how to run, scope, configure and extend the repository's
-quality checks, and why they are there. It assumes you know Make and the tools
-themselves, such as ShellCheck and markdownlint. The interesting part is not any
-single linter. It is how the checks work together to keep quality high when much
-of the code is written by AI agents.
+Use this guide to run, scope, configure and extend quality checks. Start with
+[Choose a command](#choose-a-command-). The design notes explain how checks
+provide feedback for people and AI agents.
 
-Read [Why the checks are built in](#why-the-checks-are-built-in-) first for the
-reasoning. The sections after it are task-focused. They show how to run a check,
-choose its files, tune its rules, choose how it runs and add your own.
+## Prerequisites 📋
+
+Run commands from the repository root after completing the
+[quick start](../../../README.md#quick-start-). The scripts need GNU Bash 5.2 or
+later and GNU userland tools. Run `make toolchain-verify-gnu` to check `PATH`.
+
+## Choose a command 🧭
+
+Start with the template's lint checks, then format Markdown if needed:
+
+```shell
+make lint
+make format check=working-tree-changes
+git diff
+make lint
+```
+
+`make lint` runs the included checks and stops at the first failure. Fix a
+finding, then run again. Run an individual target for a particular finding:
+
+| Included check                 | Behaviour                                                                            |
+| ------------------------------ | ------------------------------------------------------------------------------------ |
+| `make lint-file-format`        | Checks encoding, line endings, indentation and whitespace against EditorConfig.      |
+| `make lint-markdown-format`    | Runs markdownlint and checks for a blank line after YAML frontmatter.                |
+| `make lint-markdown-links`     | Checks local Markdown links with Lychee.                                             |
+| `make lint-shell`              | Runs ShellCheck and checks comment length in shell and Make include files.           |
+| `make lint-pipeline-contract`  | Checks that each CI/CD workflow keeps the delivery rules, such as notification.      |
+| `make lint-security-readiness` | Checks workflows, local actions and the repository-wide security readiness baseline. |
+
+Adapt the root lifecycle targets for your project. `make format` currently
+formats Markdown, and `make typecheck` is a placeholder. `make test` runs the
+template and repository fast [Bash suites](Write_and_run_Bash_tests.md). Attach
+independent fast project tests to `test` and slower tests to `test-slow`.
+`make test`, `make test-slow` and `make test-all` keep going after a failure. CI
+runs `make test-all` in the test stage. `make check` runs `format`, `lint`,
+`typecheck` and `test`, in that order.
+
+The lint targets validate files without rewriting them. `make format` and
+`make check` can change files. Neither stages the results. Review `git diff`
+after formatting, especially if a selected file has both staged and unstaged
+changes. Prettier does not fix every markdownlint or EditorConfig finding.
+
+Secret scanning is a separate target, `make scan-secrets`. Its default is
+`check=whole-history`, and its scopes differ from the file checks below. See
+[Scan secrets](Scan_secrets.md).
 
 ## Why the checks are built in 🧠
 
 ### Feedback, constraint and guidance
 
-A quality check does three jobs at once.
-
-**Feedback.** A check answers "is this change right?" in seconds, on your
-machine, the same way every time. Each finding names a file and the rule it
-breaks. You, or an agent, can act on it without waiting for a reviewer.
-
-**Constraint.** A check encodes a decision the team has already made, such as
-the file format, shell safety, failure notifications in every pipeline or the
-security baseline. A change that breaks the decision fails, whoever wrote it.
-Reviewers can then spend their attention on design and intent rather than style.
-
-**Guidance.** A good finding says why, not only what. The pipeline-contract
-check, for example, reports:
-
-```text
-ERROR: .github/workflows/cicd-1-pull-request.yaml: job notify must start its if: condition with !cancelled(), so it reports failures and stays cancellable
-```
-
-The message carries the reason for the rule. Whoever reads it learns the
-convention as well as the fix, and gets the next change right first time. The
-rule files go further. Each pipeline-contract and security-readiness rule
-documents its intent with passing and failing examples.
+Checks provide fast feedback and enforce shared standards. Actionable findings
+help contributors correct problems before review. Setup failures can prevent a
+check from reaching the files at all.
 
 ### Built for agentic development
 
-This repository is designed for development with AI agents. An agent writes code
-quickly and sounds confident, but it does not remember last week's review
-comments. It works from what is in its context: the instructions, the code and
-the output of the commands it runs. It can also report that it has finished
-while `make lint` still fails.
-
-Checks are the most dependable way to hand an agent the team's standards.
-Written guidance can be skimmed or forgotten. A failing check gives a definite
-answer, and its output lands in the agent's context exactly where it is needed.
-
-The repository closes the loop with a Stop hook. When a GitHub Copilot agent
-tries to finish a turn that changed files, the hook runs `make lint` and the
-fast tests through `make test-quality-gate`. If either fails, it sends a short
-report back and the agent carries on, up to three times per turn. A gate that
-cannot run for a reason outside the code, such as a missing tool, is reported to
-you instead, because the agent cannot fix it.
+Checks provide verifiable feedback in an agent's context. By default, the
+Copilot Stop hook formats changed Markdown, runs `make lint` and runs fast tests
+through `make test-quality-gate`. Blocking failures return feedback, subject to
+the continuation limit. A setup-only failure is unknown only when the gate
+publishes the required prerequisite verdict.
 [Run the quality gate when the agent stops](Run_quality_gate_on_agent_stop.md)
 covers the hook in detail.
 
 Several design choices follow from that loop. Keep them when you adapt the
 checks:
 
-- **Deterministic.** Tools are pinned to exact versions, and the link check runs
-  offline. An agent cannot tell a flaky failure from a real one, so a flaky
-  check wastes turns and teaches everyone to ignore it.
-- **Read-only.** The lint targets never rewrite files. Formatting is a separate,
-  explicit step. A check can then never slip a change into the diff you are
-  reviewing.
-- **Fast and scoped.** `make lint` stops at the first failure, and the `check=`
-  modes narrow a run to the files that changed. The hook skips every gate when a
-  turn changed nothing. Quick feedback keeps the fix-and-rerun loop tight, for
-  people and agents alike.
-- **Isolated.** Most checks run in pinned containers, with no network and a
-  read-only view of the repository. Checks run unattended on every agent turn,
-  so it matters what a tool can reach.
+- **Consistent.** Tools are pinned, and the link check runs offline. Avoid
+  network dependencies where practical.
+- **Read-only lint.** Lint targets do not rewrite files. The Stop hook also runs
+  formatting, which can change them.
+- **Fast and scoped.** `make lint` stops at the first failure, and `check=`
+  modes narrow file selection. The hook skips gates when it confirms that
+  nothing changed during the turn.
+- **Isolated where supported.** Container-capable lint checks and secret
+  scanning use network-disabled execution and read-only repository mounts.
+  Native-only checks run on the host. Formatting writes files and its container
+  needs network access.
 - **Plain output.** Findings use `ERROR:` and `WARNING:` prefixes locally, and
   become annotations in GitHub Actions. The same message reads well in a
   terminal, in an agent's context and on a pull request.
@@ -108,72 +116,17 @@ The same Make targets run at four points, from your terminal to the pipeline:
 | Where           | When it runs                                                | What it runs                                                                                              |
 | --------------- | ----------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
 | On demand       | When you run it                                             | `make lint`, one `make lint-*` target or `make check`, with any `check=` mode                             |
-| Agent Stop hook | When a Copilot agent finishes a turn that changed files     | The gates in `quality-gates.yaml`, which are `make lint` and `make test-quality-gate` by default          |
-| Git pre-commit  | On every commit, once `make config` has installed the hooks | Each lint check, `make scan-secrets` and `make test`                                                      |
+| Agent Stop hook | When a Copilot agent finishes a turn that changed files     | Default gates: format changed Markdown, `make lint` and `make test-quality-gate`                          |
+| Git pre-commit  | On every commit, once `make config` has installed the hooks | Each lint check, a history-only `make scan-secrets` and `make test`                                       |
 | CI/CD pipeline  | On pull requests, the merge queue and pushes to `main`      | Each lint check and the secret scan in the commit stage, then `make typecheck test-all` in the test stage |
 
-Every stage calls the same target with the same pinned tools, so a finding means
-the same thing everywhere. Each stage also catches what the one before it
-missed. The Stop hook catches most findings inside the agent's turn. Pre-commit
-catches changes made without an agent. The pipeline is the shared backstop, and
-runs whatever happened locally.
-
-## Prerequisites 📋
-
-Run commands from the repository root after completing the
-[quick start](../../../README.md#quick-start-). The scripts need GNU Bash 5.2 or
-later and GNU userland tools. Run `make toolchain-verify-gnu` to check `PATH`.
-
-## Choose a command 🧭
-
-Start with the template's lint checks, then format Markdown if needed:
-
-```shell
-make lint
-make format check=working-tree-changes
-git diff
-make lint
-```
-
-`make lint` runs the included checks and stops at the first failure. That keeps
-the loop short: fix one finding, then run again. Run an individual target to
-work on a particular finding:
-
-| Included check                 | Behaviour                                                                            |
-| ------------------------------ | ------------------------------------------------------------------------------------ |
-| `make lint-file-format`        | Checks encoding, line endings, indentation and whitespace against EditorConfig.      |
-| `make lint-markdown-format`    | Runs markdownlint and checks for a blank line after YAML frontmatter.                |
-| `make lint-markdown-links`     | Checks local Markdown links with Lychee.                                             |
-| `make lint-shell`              | Runs ShellCheck and checks comment length in shell and Make include files.           |
-| `make lint-pipeline-contract`  | Checks that each CI/CD workflow keeps the delivery rules, such as notification.      |
-| `make lint-security-readiness` | Checks workflows, local actions and the repository-wide security readiness baseline. |
-
-Adapt the root lifecycle targets for your project. `make format` currently
-formats Markdown, and `make typecheck` is a placeholder. Treat `make test` as
-the quick-feedback target for development, not necessarily the project's full
-test suite. It runs the template and repository fast
-[Bash suites](Write_and_run_Bash_tests.md). Attach independent fast project
-tests to `test` and slower tests to `test-slow`. `make test`, `make test-slow`
-and `make test-all` keep going after a failure, so every registered target runs.
-CI runs `make test-all` in the test stage. Speed matters here, because the Stop
-hook runs the fast tests through `make test-quality-gate` within a time budget
-at the end of every agent turn that changes files. `make check` runs `format`,
-`lint`, `typecheck` and `test`, in that order.
-
-The lint targets validate files without rewriting them. `make format` and
-`make check` can change files. Neither stages the results. Review `git diff`
-after formatting, especially if a selected file has both staged and unstaged
-changes. Prettier does not fix every markdownlint or EditorConfig finding.
-
-Secret scanning is a separate target, `make scan-secrets`. Its default is
-`check=whole-history`, and its scopes differ from the file checks below. See
-[Scan secrets](Scan_secrets.md).
+Execution points reuse Make targets but run different aggregates and scopes.
+Success at one point does not prove every check ran.
 
 ## Choose which files to check 📂
 
 Scope trades coverage for speed. A scoped run gives fast feedback on the files
-you are working on. `check=all` is what the Stop hook, pre-commit and the
-pipeline run, so it has the final word.
+you are working on. `check=all` provides full tracked-file coverage.
 
 The file-check and formatting Make targets default to `check=all`:
 
@@ -196,15 +149,19 @@ make lint check=working-tree-changes
 make lint-shell check=branch
 ```
 
-Shell lint includes dependent scripts, and changes to some shared rules expand
-the selection. Run `make lint` after changing rules or exclusions.
+Shell lint selects changed or deleted scripts, their callers and those callers'
+dependencies by script name. A change to a `.shellcheckrc`, `shellcheckrc` or
+`mise.toml` selects every tracked shell script. Comment-length checks cover
+selected shell and Make include files. Changes to `.commentlengthignore` select
+all tracked shell and Make include files for that check. Run `make lint` after
+changing rules or exclusions.
 
 Security readiness checks the repository baseline in every mode, even with no
 changed workflows. Only the workflow and action selection is scoped. Run
 `make lint-security-readiness` directly to see warnings. It follows
 `lint-pipeline-contract` in the lint sequence. Successful tests capture the
 checker output. See
-[Security readiness](Harden_repository_security.md#security-readiness) for the
+[Security readiness](Harden_repository_security.md#security-readiness-) for the
 rules and the security readiness checks on the engineering dashboard.
 
 `check=branch` compares the working tree with the merge base of the current
@@ -254,7 +211,7 @@ Edit the relevant tool's rules and exclusions. Exclusion formats differ:
   contains governance-owned rules and hardcoded approved licence references.
   [`security-readiness.yaml`](../../../scripts/config/security-readiness.yaml)
   records reviewed workflow write approvals. See
-  [Security readiness](Harden_repository_security.md#security-readiness) for
+  [Security readiness](Harden_repository_security.md#security-readiness-) for
   governance requirements and the engineering dashboard checks.
 
 Exclusions apply to individual checks. `.gitignore` does not exclude tracked
@@ -262,12 +219,10 @@ files from these checks.
 
 ## Use native tools or Docker 🐳
 
-Running a tool in its pinned image means every laptop and runner uses the same
-version, so a check passes or fails the same way everywhere. The
-container-capable quality checks use their pinned Docker images by default,
-locally and in CI, even when native tools are installed. This also reduces
-access to the host's files and network. To opt out for a command when the native
-tool is available:
+Pinned images help keep tool versions consistent. The container-capable quality
+checks use their pinned Docker images by default, locally and in CI, even when
+native tools are installed. This also reduces access to the host's files and
+network. To opt out for a command when the native tool is available:
 
 ```shell
 FORCE_USE_DOCKER=false make lint-markdown-format
@@ -305,8 +260,7 @@ Design a new check so it works as well for an agent as for a person:
 - Make it deterministic. Pin the tool, and avoid the network where you can.
 - Make it fast, or give its gate `paths` so it runs only when relevant files
   change.
-- Make each finding actionable. Name the file, the rule and the reason, as the
-  pipeline-contract message above does.
+- Make each finding actionable. Name the file, the rule and the reason.
 - Keep it read-only. Put anything that rewrites files behind `make format`.
 - Separate the code from the environment. When the check cannot run for a reason
   outside the code, such as a missing tool or a stopped Docker daemon, print a

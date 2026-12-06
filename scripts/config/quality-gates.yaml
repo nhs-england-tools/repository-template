@@ -41,16 +41,22 @@ max_blocks: 3
 
 defaults:
   mode: block
-  timeout: 120
+  timeout: 10
 
 gates:
+  - name: format
+    target: format
+    paths: ["*.md"]
+    description: Format changed Markdown files
+    timeout: 30
   - name: lint
     target: lint
-    description: Formatting, links, shell lint, pipeline contract and security readiness
+    description: Run linters
+    timeout: 30
   - name: test
     target: test-quality-gate
-    timeout: 240
-    description: Fast template, repository and project tests attached to make test
+    description: Run fast tests
+    timeout: 60
 
 # Examples for scripts/config/quality-gates.d/architecture.yaml
 #

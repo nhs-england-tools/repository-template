@@ -1,18 +1,18 @@
 {
   "version": 1,
   "hooks": {
-    "UserPromptSubmit": [
+    "userPromptSubmitted": [
       {
         "type": "command",
-        "command": "./scripts/quality/quality-gate.sh hook",
+        "command": "./scripts/quality/quality-gate.sh hook prompt",
         "timeoutSec": 15
       }
     ],
-    "Stop": [
+    "agentStop": [
       {
         "type": "command",
-        "command": "./scripts/quality/quality-gate.sh hook",
-        "timeoutSec": 60
+        "command": "./scripts/quality/quality-gate.sh hook stop",
+        "timeoutSec": 120
       }
     ]
   }

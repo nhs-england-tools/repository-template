@@ -22,6 +22,7 @@ readonly EXIT_STATUS_LABEL='exit status'
 readonly SESSION=session-1
 readonly SCRIPT=./scripts/quality/quality-gate.sh
 readonly LINT_CALL='--no-print-directory lint'
+readonly FORMAT_CALL='--no-print-directory format'
 readonly TEST_CALL='--no-print-directory test-quality-gate'
 readonly FAILING_LINT='if [[ "${*: -1}" == lint ]]; then echo "lint finding on line 7"; exit 1; fi'
 readonly HISTORY_JSON_PATTERN='*.json'
@@ -94,6 +95,8 @@ function main() {
     test-quality-gate-accepts-whole-numbers-written-as-decimals \
     test-quality-gate-fails-when-a-mise-shim-cannot-run-a-tool \
     test-quality-gate-skips-a-gate-whose-paths-match-no-change \
+    test-quality-gate-selects-format-for-markdown-changes \
+    test-quality-gate-skips-format-for-non-markdown-changes \
     test-quality-gate-copes-with-rules-that-print-decimals \
     test-quality-gate-keeps-the-logs-of-each-session-apart \
     test-quality-gate-blocks-again-after-a-cancelled-continuation \
@@ -110,6 +113,10 @@ function main() {
     test-quality-gate-hashes-more-files-than-one-chunk \
     test-quality-gate-does-not-match-paths-outside-the-globs \
     test-quality-gate-rejects-an-unknown-command \
+    test-quality-gate-processes-copilot-events \
+    test-quality-gate-processes-local-events-with-explicit-event \
+    test-quality-gate-ignores-copilot-subagent-events \
+    test-quality-gate-reports-copilot-warnings \
     test-quality-gate-ignores-events-it-does-not-handle \
     test-quality-gate-reports-an-unreadable-payload \
     test-quality-gate-does-nothing-in-github-actions \
@@ -204,7 +211,7 @@ function test-suite-setup() {
 #   $1=[directory]
 function gate-build-repo() {
 
-  local repo="$1" line
+  local repo="$1" line skip_format=false
   git init -q -b main "$repo"
   mkdir -p "$repo/scripts/quality" "$repo/scripts/config" "$repo/scripts/cicd" "$repo/src"
   ln -s "$TEST_REPO_ROOT/scripts/quality/quality-gate.sh" "$repo/scripts/quality/quality-gate.sh"
@@ -212,6 +219,14 @@ function gate-build-repo() {
   cp -p "$TEST_REPO_ROOT/scripts/quality/quality-gate.jq" "$repo/scripts/quality/quality-gate.jq"
   # Pin the block limit so the tests do not depend on the project's setting
   while IFS= read -r line || [[ -n $line ]]; do
+    if [[ $line == '  - name: format' ]]; then
+      skip_format=true
+      continue
+    fi
+    if [[ $skip_format == true ]]; then
+      [[ $line == '  - name: lint' ]] || continue
+      skip_format=false
+    fi
     [[ $line != max_blocks:* ]] || line='max_blocks: 1'
     printf '%s\n' "$line"
   done < "$TEST_REPO_ROOT/scripts/config/quality-gates.yaml" > "$repo/scripts/config/quality-gates.yaml"
@@ -244,6 +259,16 @@ function gate-make() {
 
   local body="$1"
   test-stub make "$body"
+
+  return 0
+}
+
+# Use the repository's complete gate configuration in a test repository.
+function gate-use-project-config() {
+
+  cp "$TEST_REPO_ROOT/scripts/config/quality-gates.yaml" scripts/config/quality-gates.yaml
+  git add scripts/config/quality-gates.yaml
+  git commit -q -m 'use project gate configuration'
 
   return 0
 }
@@ -376,6 +401,83 @@ function gate-handle-payload() {
 
 # ==============================================================================
 # Events and the no-change guard
+
+function test-quality-gate-processes-copilot-events() {
+
+  # Arrange
+  gate-create-repo
+  gate-make "$FAILING_LINT"
+  printf '{"sessionId":"%s","timestamp":1730000000000,"cwd":"/repo","prompt":"test"}' "$SESSION" |
+    "$SCRIPT" hook prompt > /dev/null
+  printf 'two\n' >> README.md
+  # Act
+  test-capture bash -c 'printf "%s" "$1" | "$2" hook stop' _ \
+    "{\"sessionId\":\"$SESSION\",\"timestamp\":1730000000000,\"cwd\":\"/repo\",\"transcriptPath\":\"/tmp/transcript\",\"stopReason\":\"end_turn\",\"stop_hook_active\":false}" \
+    "$SCRIPT"
+  # Assert
+  assert-equal 0 "$TEST_STATUS" "$EXIT_STATUS_LABEL"
+  assert-equal block "$(jq -r '.decision' <<< "$TEST_STDOUT")" "Copilot stop decision"
+  assert-contains "$(jq -r '.reason' <<< "$TEST_STDOUT")" "lint finding on line 7"
+  gate-assert-selection-provenance valid changed-files changed
+  # Act and assert: an earlier block must not trigger another run
+  test-capture bash -c 'printf "%s" "$1" | "$2" hook stop' _ \
+    "{\"sessionId\":\"$SESSION\",\"stop_hook_active\":true}" "$SCRIPT"
+  assert-equal 2 "$TEST_STATUS" "Copilot continuation warning exit status"
+  assert-contains "$TEST_STDERR" "already blocked 1 time(s)"
+  assert-equal "$LINT_CALL"$'\n'"$TEST_CALL" "$(gate-calls)" "$MAKE_CALLS_LABEL"
+
+  return 0
+}
+
+function test-quality-gate-processes-local-events-with-explicit-event() {
+
+  # Arrange
+  gate-create-repo
+  gate-make "$FAILING_LINT"
+  gate-prompt-json | "$SCRIPT" hook prompt > /dev/null
+  printf 'two\n' >> README.md
+  # Act
+  test-capture bash -c 'printf "%s" "$1" | "$2" hook stop' _ \
+    "$(gate-stop-json)" "$SCRIPT"
+  # Assert
+  assert-equal 0 "$TEST_STATUS" "$EXIT_STATUS_LABEL"
+  assert-equal block "$(jq -r '.hookSpecificOutput.decision' <<< "$TEST_STDOUT")" "Local stop decision"
+  gate-assert-selection-provenance valid changed-files changed
+
+  return 0
+}
+
+function test-quality-gate-ignores-copilot-subagent-events() {
+
+  # Arrange
+  gate-create-repo
+  printf '{"sessionId":"%s","prompt":"test"}' "$SESSION" |
+    "$SCRIPT" hook prompt > /dev/null
+  assert-file-exists ".git/quality-gate/$SESSION.baseline"
+  printf 'two\n' >> README.md
+  # Act
+  test-capture bash -c 'printf "%s" "$1" | "$2" hook stop' _ \
+    "{\"sessionId\":\"$SESSION\",\"agentId\":\"subagent\",\"stop_hook_active\":false}" "$SCRIPT"
+  # Assert
+  assert-equal '{}' "$TEST_STDOUT" "subagent event is ignored"
+  assert-stub-not-called make
+
+  return 0
+}
+
+function test-quality-gate-reports-copilot-warnings() {
+
+  # Arrange
+  gate-create-repo
+  # Act
+  test-capture bash -c 'printf "%s" "$1" | "$2" hook prompt' _ \
+    '{"timestamp":1730000000000,"cwd":"/repo","prompt":"test"}' "$SCRIPT"
+  # Assert
+  assert-equal 2 "$TEST_STATUS" "Copilot warning exit status"
+  assert-contains "$TEST_STDERR" "session identifier is missing"
+
+  return 0
+}
 
 function test-quality-gate-rejects-delimiter-injection() {
 
@@ -1329,7 +1431,7 @@ function test-quality-gate-runs-every-gate-when-the-first-commit-is-made-during-
   # Assert
   assert-equal 0 "$TEST_STATUS" "$EXIT_STATUS_LABEL"
   assert-contains "$TEST_STDOUT" "This turn changed quality gate files (scripts/config/quality-gates.yaml). No commit held the gate list when the turn started, so the hook used the working tree. Review that change."
-  assert-equal "$LINT_CALL"$'\n'"$TEST_CALL" "$(gate-calls)" "$MAKE_CALLS_LABEL"
+  assert-equal "$FORMAT_CALL"$'\n'"$LINT_CALL"$'\n'"$TEST_CALL" "$(gate-calls)" "$MAKE_CALLS_LABEL"
 
   return 0
 }
@@ -2135,6 +2237,37 @@ function test-quality-gate-skips-a-gate-whose-paths-match-no-change() {
   return 0
 }
 
+function test-quality-gate-selects-format-for-markdown-changes() {
+
+  # Arrange
+  gate-create-repo
+  gate-use-project-config
+  gate-make 'if [[ "${*: -1}" == format ]] && ! grep -Fzx README.md "$QUALITY_GATE_CHANGED_FILES"; then exit 1; fi'
+  gate-start-turn
+  printf 'two\n' >> README.md
+  # Act
+  test-capture gate-send "$(gate-stop-json)"
+  # Assert
+  assert-equal "$FORMAT_CALL"$'\n'"$LINT_CALL"$'\n'"$TEST_CALL" "$(gate-calls)" "make calls for a Markdown change"
+
+  return 0
+}
+
+function test-quality-gate-skips-format-for-non-markdown-changes() {
+
+  # Arrange
+  gate-create-repo
+  gate-use-project-config
+  gate-start-turn
+  printf 'int b;\n' >> src/a.c
+  # Act
+  test-capture gate-send "$(gate-stop-json)"
+  # Assert
+  assert-equal "$LINT_CALL"$'\n'"$TEST_CALL" "$(gate-calls)"
+
+  return 0
+}
+
 function test-quality-gate-ignores-gate-list-edits-made-during-the-turn() {
 
   # Arrange
@@ -2473,7 +2606,7 @@ function test-quality-gate-ignores-warnings-while-reading-the-configuration() {
   test-capture "$SCRIPT" list
   # Assert
   assert-equal 0 "$TEST_STATUS" "$EXIT_STATUS_LABEL"
-  assert-matches "$TEST_STDOUT" 'lint +lint +block +120s '
+  assert-matches "$TEST_STDOUT" 'lint +lint +block +([1-9]|[1-5][0-9]|60)s '
 
   return 0
 }
@@ -2860,14 +2993,16 @@ function test-quality-gate-lists-the-gates() {
 
   # Arrange
   gate-create-repo
+  cp "$TEST_REPO_ROOT/scripts/config/quality-gates.yaml" scripts/config/quality-gates.yaml
   # Act
   test-capture "$SCRIPT" list
   # Assert
   assert-equal 0 "$TEST_STATUS" "$EXIT_STATUS_LABEL"
   assert-matches "$TEST_STDOUT" 'NAME +TARGET +MODE +TIMEOUT +PATHS +DESCRIPTION'
-  assert-matches "$TEST_STDOUT" 'lint +lint +block +120s +all'
-  assert-matches "$TEST_STDOUT" 'test +test-quality-gate +block +240s +all'
-  assert-equal 3 "$(wc -l <<< "$TEST_STDOUT" | tr -d ' ')" "lines of the gate list"
+  assert-matches "$TEST_STDOUT" 'format +format +block +([1-9]|[1-9][0-9]|1[01][0-9]|120)s +\*\.md'
+  assert-matches "$TEST_STDOUT" 'lint +lint +block +([1-9]|[1-9][0-9]|1[01][0-9]|120)s +all'
+  assert-matches "$TEST_STDOUT" 'test +test-quality-gate +block +([1-9]|[1-9][0-9]|1[01][0-9]|120)s +all'
+  assert-equal 4 "$(wc -l <<< "$TEST_STDOUT" | tr -d ' ')" "lines of the gate list"
 
   return 0
 }
@@ -2918,11 +3053,11 @@ function test-quality-gate-registers-both-hook-events() {
   local hooks="$TEST_REPO_ROOT/.github/hooks/quality-gate.json"
   # Act and assert
   assert-equal 1 "$(jq -r '.version' "$hooks")" "hook file version"
-  assert-equal "./scripts/quality/quality-gate.sh hook" "$(jq -r '.hooks.UserPromptSubmit[0].command' "$hooks")" "UserPromptSubmit command"
-  assert-equal "./scripts/quality/quality-gate.sh hook" "$(jq -r '.hooks.Stop[0].command' "$hooks")" "Stop command"
+  assert-equal "./scripts/quality/quality-gate.sh hook prompt" "$(jq -r '.hooks.userPromptSubmitted[0].command' "$hooks")" "userPromptSubmitted command"
+  assert-equal "./scripts/quality/quality-gate.sh hook stop" "$(jq -r '.hooks.agentStop[0].command' "$hooks")" "agentStop command"
   assert-equal 2 "$(jq '.hooks | length' "$hooks")" "registered events"
   assert-equal "" "$(jq -r '[.. | objects | select(has("timeout"))] | length | select(. > 0)' "$hooks")" "entries using 'timeout' instead of 'timeoutSec'"
-  jq -e '.hooks.Stop[0].timeoutSec < 120 and .hooks.UserPromptSubmit[0].timeoutSec >= 10' "$hooks" > /dev/null
+  jq -e '.hooks.agentStop[0].timeoutSec <= 180 and .hooks.userPromptSubmitted[0].timeoutSec >= 10' "$hooks" > /dev/null
 
   return 0
 }

@@ -27,7 +27,10 @@ Check both commands before starting:
 ```shell
 docker info
 docker compose version
+docker compose up --help
 ```
+
+Check that the provider supports `--wait` in the help output.
 
 These targets call `docker compose` directly. A shell alias does not apply to
 Make recipes, and the Podman fallback used to pull toolchain images does not
@@ -120,23 +123,28 @@ cleanup:
 
 | Option             | Meaning                                                                                                |
 | ------------------ | ------------------------------------------------------------------------------------------------------ |
-| `dir=path`         | Directory containing a Compose file. Paths are relative to the repository root.                        |
+| `dir=path`         | Directory containing a Compose file. Relative paths start where Make runs, normally the root.          |
 | `compose_dir=path` | Explicit directory option, which takes precedence over `dir`.                                          |
 | `file=path`        | A particular Compose file, passed to Compose with `--file`. Use it instead of either directory option. |
 | `project=name`     | Passes `--project-name` to Compose. Use a different name to keep separate local stacks apart.          |
 
 Without a directory or file option, and when `COMPOSE_FILE` is unset, the
-wrapper looks for a top-level Compose file first. Otherwise, it selects the only
-directory containing one among tracked and non-ignored untracked files. It
-recognises `compose.yaml`, `compose.yml`, `docker-compose.yaml` and
-`docker-compose.yml`. Multiple matching directories require an explicit
-selection. The top-level check also sees an ignored Compose file.
+wrapper looks for a Compose file in the directory Make runs in first. Otherwise,
+it selects the only directory containing one among tracked and non-ignored
+untracked files. It recognises `compose.yaml`, `compose.yml`,
+`docker-compose.yaml` and `docker-compose.yml`. Multiple matching directories
+require an explicit selection. The top-level check also sees an ignored Compose
+file.
 
 For example, select a file directly:
 
 ```shell
 make docker-compose-status file=infrastructure/compose-demo/compose.yaml project=template-demo
 ```
+
+Resolve the file path from the directory Make runs in. With
+`make -C services/orders`, for example, use paths relative to `services/orders`
+for every operation.
 
 `DOCKER_IMAGE` selects individual image-helper operations. It is not needed for
 the Compose targets.
@@ -180,8 +188,8 @@ place. Root `make clean` performs different file and image cleanup, described in
 
 With directory discovery or `dir`, the wrapper runs Compose from the selected
 directory, preserving its normal `.env` and `compose.override.yaml` lookup. With
-`file`, it runs from the repository root and lets Compose resolve the explicit
-file. Include overrides explicitly when using `file`.
+`file`, it runs from the directory Make runs in and lets Compose resolve the
+explicit file. Include overrides explicitly when using `file`.
 
 You can also use `COMPOSE_FILE` to select multiple files. For example, in a Bash
 shell on macOS or Linux, after creating a local override:

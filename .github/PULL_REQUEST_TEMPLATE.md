@@ -91,4 +91,5 @@ and contact maintainers privately.
 
 - [ ] I confirm this pull request does not include PII/PID or sensitive data.
 
-[NHS data safety guidance]: https://digital.nhs.uk/data-and-information/keeping-data-safe-and-benefitting-the-public
+[NHS data safety guidance]:
+  https://digital.nhs.uk/data-and-information/keeping-data-safe-and-benefitting-the-public

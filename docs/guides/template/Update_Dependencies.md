@@ -30,13 +30,12 @@ came from. Review updates and run the repository checks before merging them.
   [workflow files](../../../.github/workflows/) by full commit SHA, with a
   release tag comment. Workflows also select the GitHub-hosted runner image with
   `runs-on`.
-- **Application packages:** the expected dependencies are Python and npm
-  (TypeScript) packages, as these language ecosystems are supported by
-  Engineering and approved on the NHS Tech Radar, see
-  [Technology Recommendations](../../adr/Technology_Recommendations.md). This
-  template currently has no application dependency manifests.
-  [Dependabot](../../../.github/dependabot.yaml) is configured for npm
-  (including pnpm) and uv if those manifests are added.
+- **Application packages:** this template has no application manifests yet.
+  [Dependabot](../../../.github/dependabot.yaml) supports added npm, pnpm and uv
+  projects. Python and TypeScript are documented approved languages. Consult the
+  current NHS Tech Radar and record package-manager choices separately. Local
+  [Technology Recommendations](../../adr/Technology_Recommendations.md) do not
+  grant approval.
 - **Host prerequisites:** the macOS GNU tools installed by
   [install-gnu-macos.sh](../../../scripts/toolchain/install-gnu-macos.sh) are
   Homebrew-managed and are not version-pinned here.
@@ -103,18 +102,19 @@ pull request:
 
 1. Find the newest mise release that is at least seven days old and review its
    release notes.
-2. Set `min_version` in `mise.toml` to that version. CI reads this value and
-   installs exactly that mise version. A locally installed CLI that is newer
-   than `min_version` is fine, so run `mise self-update` only if yours is older.
+2. Set `min_version` in `mise.toml` to that version. CI installs it exactly. A
+   newer local CLI meets the minimum. If yours is older, install the selected
+   eligible release using the linked mise instructions. An unqualified
+   `mise self-update` may select a release inside the cooldown.
 3. Check project tool updates with `make toolchain-outdated`, preview with
    `make toolchain-upgrade dry_run=true`, then apply with
    `make toolchain-upgrade`.
 4. Update the matching `[_.docker]` entries for any tool that changed, see
    [Docker Images](#docker-images).
-5. Run `make test-all` and `make lint`. Review the workflow results and the
-   `mise.toml`, `mise.lock` and `.mise/locks/` changes together. Stage any newly
-   created `.mise/locks/` sidecars first, because lint checks tracked files
-   only.
+5. Review the workflow results and the `mise.toml`, `mise.lock` and
+   `.mise/locks/` changes together. Stage newly created sidecars first, because
+   lint checks tracked files only. Follow
+   [Verify the Update](#verify-the-update-).
 
 No Make target updates the CLI or `min_version`. See the
 [mise update instructions](https://mise.jdx.dev/installing-mise.html#updating).
@@ -140,7 +140,8 @@ For each changed tool, find the matching image tag and obtain its digest:
 docker buildx imagetools inspect IMAGE:TAG --format '{{.Manifest.Digest}}'
 ```
 
-Set the entry in `mise.toml` to `TAG@sha256:DIGEST`. The digest, not the tag,
+Set the entry in `mise.toml` to `TAG@sha256:DIGEST`, without repeating the
+`sha256:` prefix if the command already printed it. The digest, not the tag,
 fixes the image contents, and tags can be rebuilt after you pin them, so
 re-check the digest of an existing pin when auditing. Use the index digest this
 command prints, and check that it serves the repository's `linux/amd64` pulls.
@@ -149,13 +150,10 @@ previous version. See Docker's
 [digest guide](https://docs.docker.com/dhi/core-concepts/digests/) and
 [`imagetools inspect` reference](https://docs.docker.com/reference/cli/docker/buildx/imagetools/inspect/).
 
-The `node` and `python` tools are in the template because Python and npm
-(TypeScript) are the supported and approved language ecosystems, so projects
-built from this template are expected to use them. The `node` image also runs
-Prettier when `make format` uses Docker, so keep it on the same version as the
-`node` tool. Prettier has no image of its own. The formatter reads its version
-from the `npm:prettier` entry in `[tools]`, so a Prettier update needs no
-`[_.docker]` change.
+The `node` image also runs Prettier when `make format` uses Docker, so keep it
+on the same version as the `node` tool. Prettier has no image of its own. The
+formatter reads its version from the `npm:prettier` entry in `[tools]`, so a
+Prettier update needs no `[_.docker]` change.
 
 Pull the revised pins and run the checks that use them:
 
@@ -165,11 +163,13 @@ FORCE_USE_DOCKER=true make lint
 make test-slow
 ```
 
-The pull command checks that every pinned image is available. The forced lint
-run is an optional smoke test that uses the pinned containers instead of locally
-installed tools, for the lint and formatting checks. `make test-slow` runs the
-suites that need a Docker daemon, including secret scanning with the pinned
-image.
+Inspect the pull output. Without an operational runtime, the target warns and
+succeeds without checking images. Existing local tags also skip pulls. Success
+does not prove every recorded digest was fetched. Verify each changed digest
+directly as described in [Verify the Update](#verify-the-update-).
+
+Forced lint exercises container-capable lint paths, not Prettier. Slow tests
+include current-pin secret scanning, while Docker helper tests use fixture pins.
 
 ### GitHub Actions and Runners
 
@@ -223,8 +223,43 @@ Homebrew changes are local to your machine and are not part of the pull request.
 ## Verify the Update ✅
 
 Review all version, SHA, digest and lockfile changes. Confirm that every
-`[_.docker]` version matches its `[tools]` entry. Run the repository checks
-before merging. `make test-all` includes the suites that need a Docker daemon:
+`[_.docker]` version matches its `[tools]` entry. For each changed image pin,
+set `image` to the image name, `digest` to the complete digest including
+`sha256:`, and `platform` to the required OS and architecture, for example
+`linux/amd64`. Pull the pinned image into the local Docker cache, then inspect
+the requested platform. The inspect option requires Docker API 1.49 or later:
+
+```shell
+docker pull --platform "$platform" "$image@$digest"
+docker image inspect --platform "$platform" \
+  --format '{{.Os}}/{{.Architecture}}' "$image@$digest"
+```
+
+On older engines without this inspect option, run
+`docker buildx imagetools inspect "$image@$digest"`. If the pin is an image
+index, find the manifest digest for the required platform. Pull and inspect that
+digest instead of inspecting the index. If the pin is already a single-platform
+manifest, inspect the pinned digest directly. Omit `--platform` from the inspect
+command in both cases.
+
+Require a successful pull of the pin and an inspected OS and architecture
+matching the required platform. If the pin requires an architecture variant,
+verify that variant in the manifest too. Unavailable registry access or tooling
+blocks this verification. Do not report it as a pass.
+
+If the Node version, Node image pin or Prettier version changed, run the
+container formatter. It can rewrite Markdown and download Prettier over the
+network:
+
+```shell
+FORCE_USE_DOCKER=true make format
+```
+
+Review the diff afterwards. If missing tooling or network access prevents the
+formatter from running, record the formatter check as blocked.
+
+Run the repository checks before merging. `make test-all` includes the suites
+that need a Docker daemon:
 
 ```shell
 make test-all
