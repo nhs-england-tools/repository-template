@@ -1,0 +1,37 @@
+name: "🏷️ Pull request title check"
+
+# Check that the pull request title follows Conventional Commits. Keep the job
+# name stable so a ruleset can require it. A merge queue would also need a
+# 'merge_group' trigger. See docs/guides/template/Publish_releases.md.
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, edited]
+    branches: [main]
+
+# Group checks by pull request so only the latest title or change is checked.
+# A new run cancels any in-progress check for the same pull request.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions: {}
+
+jobs:
+  check-title:
+    name: "🏷️ Check pull request title"
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: read
+    timeout-minutes: 2
+    steps:
+      - name: "📥 Checkout code"
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: scripts/cicd
+          persist-credentials: false
+      - name: "🏷️ Check the title follows Conventional Commits"
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: ./scripts/cicd/check-pull-request-title.sh

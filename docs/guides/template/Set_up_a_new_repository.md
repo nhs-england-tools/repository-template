@@ -7,32 +7,10 @@
 
 ## Create and prepare the repository 📦
 
-1. On GitHub, choose **New repository**. If this repository template is not the
-   default template in your organisation, use **Choose a template** to select
-   the
-   [repository template](https://github.com/nhs-england-tools/repository-template).
-   Choose the owner, name and visibility, then create the repository from the
-   template.
-2. In the new repository, copy its HTTPS URL from **Code** and clone it. Replace
-   `OWNER` and `REPOSITORY` below with your new repository's details:
-
-   ```shell
-   git clone https://github.com/OWNER/REPOSITORY.git
-   cd REPOSITORY
-   ```
-
-3. Check the [prerequisites](../../../README.md#prerequisites) and review
-   [`mise.toml`](../../../mise.toml). From the new repository, run:
-
-   ```shell
-   mise trust mise.toml
-   make toolchain-verify-gnu
-   make config
-   ```
-
-   If the verifier reports missing tools, install them before `make config`.
-
-4. In the new repository, choose **Issues > New issue > New repository setup**
+1. Follow the [quick start](../../../README.md#quick-start-) to create and clone
+   the repository, verify prerequisites and configure the local tools. If the
+   verifier reports missing tools, install them before `make config`.
+2. In the new repository, choose **Issues > New issue > New repository setup**
    and assign the issue to a maintainer. Do not include private reports,
    personal data or sensitive contact details in the issue.
 
@@ -50,8 +28,9 @@ Make these changes on a branch for the initial setup pull request:
    [issue forms](../../../.github/ISSUE_TEMPLATE/). Update the README with the
    project's configuration and contribution workflow, and tailor the
    [contributing guide](../../../.github/CONTRIBUTING.md) to cover setup, tests,
-   review rules and releases. GitHub requires absolute URLs for the issue forms'
-   Code of Conduct links and the README support link.
+   review rules and releases. GitHub requires absolute URLs for the Code of
+   Conduct links in issue forms, the security link in the issue form
+   configuration and the support link in the README.
 2. Confirm reporting routes with the relevant owners. In the
    [Code of Conduct](../../../.github/CODE_OF_CONDUCT.md), set a monitored
    private route, an alternative for conflicts of interest and the approved
@@ -113,10 +92,18 @@ Make these changes on a branch for the initial setup pull request:
    [Harden repository security](Harden_repository_security.md#limits-and-responsibilities-)
    explains why these controls matter.
 
-6. Document the project's applicable information governance, accessibility,
+6. Follow the
+   [release setup instructions](Publish_releases.md#set-up-a-repository-️) for
+   the required title check, release App, organisation values, rulesets and
+   squash merging. Ask the repository or organisation administrator to confirm
+   each setting. The organisation provides the release App and signing values,
+   so do not create them in the repository. Tell contributors to
+   [sign their branch commits](Sign_Git_commits.md#signed-commits-on-main-).
+
+7. Document the project's applicable information governance, accessibility,
    security and clinical safety requirements. Assign the appropriate owners and
    link to approved processes rather than publishing sensitive details.
-7. Implement every TODO-marked recipe in the [Makefile](../../../Makefile)
+8. Implement every TODO-marked recipe in the [Makefile](../../../Makefile)
    without renaming its targets. Extend `format` with project formatters, `lint`
    with project checks and `test` with fast project and system tests, such as
    unit tests. Keep the existing formatting, checks and Bash tests. Attach fast
@@ -126,29 +113,18 @@ Make these changes on a branch for the initial setup pull request:
    [Use Bash and Make](Use_Bash_and_Make.md#compose-with-root-lifecycle-targets)
    for target composition patterns. Run `make help` to inspect the available
    targets.
-8. Review dependency sources, the
+9. Review dependency sources, the
    [Dependabot configuration](../../../.github/dependabot.yaml), the update
    cooldown and who owns updates. Check pinned tools and images in
    [`mise.toml`](../../../mise.toml), then record project-specific decisions and
    changes using [Update Dependencies](Update_Dependencies.md).
-9. Configure [SonarQube Cloud](Configure_SonarQube_Cloud.md) with the NHS
-   Engineering Admins.
-10. [Configure pipeline notifications](Configure_pipeline_notifications.md) for
+10. Configure [SonarQube Cloud](Configure_SonarQube_Cloud.md) with the NHS
+    Engineering Admins.
+11. [Configure pipeline notifications](Configure_pipeline_notifications.md) for
     the team's Microsoft Teams channels, so the team is told when `main` breaks,
-    when it is green again, and when an enabled release is published or
-    deployed. Follow the guide for destination choice, setup, ownership and
-    delivery verification.
-11. Decide whether to enable automatic GitHub releases. Publishing is disabled
-    when the Actions variable `ENABLE_GITHUB_RELEASES` is unset or not `true`.
-    To enable it, go to **Settings > Secrets and variables > Actions >
-    Variables**, add the repository variable `ENABLE_GITHUB_RELEASES` and set
-    its value to `true`. Check whether an organisation variable of the same name
-    is already available to the repository. When enabled, each pull request
-    merged into `main` creates a release and runs `make publish`. Tailor the
-    publishing placeholder before relying on it. Direct pushes to `main` do not
-    create releases. To disable publishing again, remove the variable or set it
-    to `false`, taking any organisation variable into account. When publishing
-    is disabled, the manual deploy workflow still requires an existing tag.
+    when it is green again, and when a release is published or deployed. Follow
+    the guide for destination choice, setup, ownership and delivery
+    verification.
 
 You are ready to verify when the setup branch contains the project's updated
 documentation, policies, Make targets and dependency decisions, and the required
@@ -168,18 +144,23 @@ the pull request.
    analysis job actually runs a scan, reports the quality gate and decorates the
    pull request. A successful job alone does not prove a scan ran when settings
    are missing.
-4. Check CODEOWNERS, the security settings and the ruleset against the criteria
-   above. Use a test pull request to confirm that the ruleset blocks merging
-   while a required check fails or code-owner approval is missing. Record the
-   results in the setup pull request without secrets or sensitive settings.
+4. Check CODEOWNERS, the security settings and the rulesets against the criteria
+   above. Confirm that the pull request and signed commits rulesets are active
+   and target the default branch. A ruleset that targets no branches does not
+   protect it. Use a test pull request to confirm that the ruleset blocks
+   merging while a required check fails or code-owner approval is missing. On
+   the same pull request, confirm that a title such as `Update files` fails
+   `🏷️ Check pull request title`, then correct it and confirm the check passes.
+   Record the results in the setup pull request without secrets or sensitive
+   settings.
 5. Follow the
    [notification verification steps](Configure_pipeline_notifications.md#verify-pipeline-delivery-).
    Record the direct webhook test in the setup pull request. Then observe the
-   next expected pipeline card in each configured channel. If publishing is
-   enabled, merging the setup pull request starts the publish workflow, so this
-   card often arrives after the merge. Add that evidence to the issue. An
-   accepted webhook request alone does not prove pipeline delivery. Do not
-   manufacture a failure, publish or deploy to produce a notification.
+   next expected pipeline card in each configured channel. The publish workflow
+   sends a card only when it publishes a release, so this card may arrive after
+   a later merge. Add that evidence to the issue. An accepted webhook request
+   alone does not prove pipeline delivery. Do not manufacture a failure, release
+   or deployment to produce a notification.
 6. Add the setup pull request link to the issue. Record the other evidence in
    the pull request without secrets or sensitive settings. Keep the issue open
    until the project maintainer and the relevant security or policy owner have
