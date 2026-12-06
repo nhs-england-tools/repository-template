@@ -18,6 +18,7 @@
     - [Testing your image](#testing-your-image)
   - [Conventions 📏](#conventions-)
     - [Versioning](#versioning)
+      - [Root VERSION and releases](#root-version-and-releases)
     - [Base image pins](#base-image-pins)
     - [Container runtime and Podman](#container-runtime-and-podman)
     - [Variables](#variables)
@@ -627,6 +628,22 @@ approach is useful for projects with multiple deployments per day.
 > Date-and-commit tags can repeat within a day, and minute-resolution tags can
 > repeat within a minute. Prevent overwriting tags that your release process
 > treats as fixed. Use the image digest when exact content matters.
+
+#### Root VERSION and releases
+
+The root [`VERSION`](../../../VERSION) file is not an image `VERSION` file. The
+release workflow owns it and writes the semantic version of each release to it,
+as [Publish releases](Publish_releases.md) describes. Do not edit it by hand.
+Image `VERSION` files keep their own static values or patterns.
+
+The pull-request and deploy workflows read the root `VERSION` directly from
+their checkout. Metadata fails if the file is missing or does not contain a
+stable semantic version. This is the checked-out repository version, not a
+prediction of the next release. Generated image `.version` files are not used
+for repository metadata.
+
+For the optional Nexus publication steps and their requirements, see
+[Publish a Docker image to Nexus](Publish_releases.md#publish-a-docker-image-to-nexus).
 
 ### Base image pins
 
