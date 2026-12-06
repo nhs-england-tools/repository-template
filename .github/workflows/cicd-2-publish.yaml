@@ -1,10 +1,21 @@
 name: "📦 CI/CD publish"
 
+# Create a GitHub release and publish the artefacts when a pull request is
+# merged into main and ENABLE_GITHUB_RELEASES is 'true'. Report the outcome.
+
 on:
   pull_request:
     types: [closed]
     branches:
       - main
+
+# Keep a running publish for each target branch until it finishes.
+# Runs queue in merge order, so a release is never cancelled halfway or
+# replaced while waiting for the runner.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.base.ref }}
+  queue: max
+  cancel-in-progress: false
 
 permissions: {}
 
@@ -14,8 +25,8 @@ jobs:
     runs-on: ubuntu-26.04
     permissions:
       contents: read
-    if: github.event.pull_request.merged == true && vars.ENABLE_GITHUB_RELEASES == 'true'
     timeout-minutes: 1
+    if: github.event.pull_request.merged == true && vars.ENABLE_GITHUB_RELEASES == 'true'
     outputs:
       build_datetime_london: ${{ steps.variables.outputs.build_datetime_london }}
       build_datetime: ${{ steps.variables.outputs.build_datetime }}
@@ -58,14 +69,15 @@ jobs:
           VERSION: ${{ steps.variables.outputs.version }}
         run: |
           make list-variables
+
   publish:
     name: "📦 Publish packages"
     runs-on: ubuntu-26.04
     permissions:
       contents: write
+    timeout-minutes: 3
     needs: [metadata]
     if: github.event.pull_request.merged == true
-    timeout-minutes: 3
     env:
       BUILD_DATETIME_LONDON: ${{ needs.metadata.outputs.build_datetime_london }}
       BUILD_DATETIME: ${{ needs.metadata.outputs.build_datetime }}
@@ -112,6 +124,7 @@ jobs:
       #     GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       #     VERSION: ${{ needs.metadata.outputs.version }}
       #   run: gh release upload "$VERSION" "./repository-template-$VERSION.tar.gz"
+
   # Report the outcome of every job in needs, including failures.
   notify:
     name: "📣 Notify pipeline status"

@@ -1010,7 +1010,7 @@ function test-check-shell-lint-pre-commit-and-ci-wiring() {
   assert-contains "$shell_hook" "entry: make lint-shell check=all"$'\n' "pre-commit uses all mode like the other checks"
   assert-contains "$shell_hook" "pass_filenames: false" "pre-commit passes no file names"
   assert-contains "$(cat "$TEST_REPO_ROOT/.github/actions/check-shell-lint/action.yaml")" "make lint-shell check=all" "composite action uses all mode"
-  assert-equal "check-security-readiness" "$jobs_with_needs" "only security readiness waits for pipeline contract"
+  assert-equal "" "$jobs_with_needs" "commit-stage lint jobs run in parallel"
 
   return 0
 }

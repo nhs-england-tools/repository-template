@@ -1,5 +1,8 @@
 name: "✅ Acceptance stage"
 
+# Provide template jobs to set up a test environment, run acceptance checks
+# in parallel and tear down the environment even if a check fails.
+
 on:
   workflow_call:
     inputs:
@@ -36,6 +39,12 @@ on:
         required: true
         type: string
 
+# Group this stage by the caller's run and attempt, separately from the caller.
+# Do not cancel checks in progress or make separate pipeline runs wait.
+concurrency:
+  group: stage-4-acceptance-${{ github.run_id }}-${{ github.run_attempt }}
+  cancel-in-progress: false
+
 permissions: {}
 
 jobs:
@@ -50,22 +59,23 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: "🏗️ Create infractructure"
+      - name: "🏗️ Create infrastructure"
         run: |
-          echo "Creating infractructure..."
+          echo "Creating infrastructure..."
       - name: "💾 Update database"
         run: |
           echo "Updating database..."
       - name: "🚀 Deploy application"
         run: |
           echo "Deploying application..."
+
   test-contract:
     name: "📜 Contract test"
     runs-on: ubuntu-26.04
     permissions:
       contents: read
-    needs: environment-set-up
     timeout-minutes: 10
+    needs: [environment-set-up]
     steps:
       - name: "📥 Checkout code"
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -77,13 +87,14 @@ jobs:
       - name: "📤 Save result"
         run: |
           echo "Nothing to save"
+
   test-security:
     name: "🔒 Security test"
     runs-on: ubuntu-26.04
     permissions:
       contents: read
-    needs: environment-set-up
     timeout-minutes: 10
+    needs: [environment-set-up]
     steps:
       - name: "📥 Checkout code"
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -95,13 +106,14 @@ jobs:
       - name: "📤 Save result"
         run: |
           echo "Nothing to save"
+
   test-ui:
     name: "🖥️ UI test"
     runs-on: ubuntu-26.04
     permissions:
       contents: read
-    needs: environment-set-up
     timeout-minutes: 10
+    needs: [environment-set-up]
     steps:
       - name: "📥 Checkout code"
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -113,13 +125,14 @@ jobs:
       - name: "📤 Save result"
         run: |
           echo "Nothing to save"
+
   test-ui-performance:
     name: "⚡ UI performance test"
     runs-on: ubuntu-26.04
     permissions:
       contents: read
-    needs: environment-set-up
     timeout-minutes: 10
+    needs: [environment-set-up]
     steps:
       - name: "📥 Checkout code"
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -131,13 +144,14 @@ jobs:
       - name: "📤 Save result"
         run: |
           echo "Nothing to save"
+
   test-integration:
     name: "🔗 Integration test"
     runs-on: ubuntu-26.04
     permissions:
       contents: read
-    needs: environment-set-up
     timeout-minutes: 10
+    needs: [environment-set-up]
     steps:
       - name: "📥 Checkout code"
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -149,13 +163,14 @@ jobs:
       - name: "📤 Save result"
         run: |
           echo "Nothing to save"
+
   test-accessibility:
     name: "♿ Accessibility test"
     runs-on: ubuntu-26.04
     permissions:
       contents: read
-    needs: environment-set-up
     timeout-minutes: 10
+    needs: [environment-set-up]
     steps:
       - name: "📥 Checkout code"
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -167,13 +182,14 @@ jobs:
       - name: "📤 Save result"
         run: |
           echo "Nothing to save"
+
   test-load:
     name: "📈 Load test"
     runs-on: ubuntu-26.04
     permissions:
       contents: read
-    needs: environment-set-up
     timeout-minutes: 10
+    needs: [environment-set-up]
     steps:
       - name: "📥 Checkout code"
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -185,23 +201,15 @@ jobs:
       - name: "📤 Save result"
         run: |
           echo "Nothing to save"
+
   environment-tear-down:
     name: "🧹 Environment tear down"
     runs-on: ubuntu-26.04
     permissions:
       contents: read
-    needs:
-      [
-        test-accessibility,
-        test-contract,
-        test-integration,
-        test-load,
-        test-security,
-        test-ui-performance,
-        test-ui,
-      ]
-    if: always()
     timeout-minutes: 5
+    needs: [test-contract, test-security, test-ui, test-ui-performance, test-integration, test-accessibility, test-load]
+    if: always()
     steps:
       - name: "📥 Checkout code"
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

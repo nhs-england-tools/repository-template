@@ -278,3 +278,12 @@ for example as a warning or only for some paths, add a gate in
 Pre-commit and the pipeline's commit stage call each check individually. Add
 yours to [`pre-commit.yaml`](../../../scripts/config/pre-commit.yaml) and the
 CI/CD workflows as well, as the included checks are.
+
+When editing a pipeline workflow, put the purpose comment after `name`. Follow
+it with `on`, `concurrency` (with a two-line comment), `permissions: {}`, then
+`env` if needed and `jobs`. In each runner job, put `name`, `runs-on`, the
+minimum `permissions` and `timeout-minutes` first. Put job-specific settings
+next and `steps` last. Jobs that call a reusable workflow use `uses` instead.
+Set the runner, timeout and steps in the called workflow. Each reusable stage
+and the notification workflow has its own concurrency group per caller run and
+attempt, so it does not share the caller's group.

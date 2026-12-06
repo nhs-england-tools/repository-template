@@ -1,9 +1,8 @@
 name: "📣 Notify pipeline status"
 
-# Tells the team in Microsoft Teams when a CI/CD run fails, when a run that
-# guards the trunk is green again and, when asked, when a run passes. Call it
-# from a job whose 'if:' starts with '!cancelled()' and that needs every other
-# job, which the pipeline contract check enforces for the cicd-* workflows.
+# Tell the team in Microsoft Teams when CI/CD fails, when the trunk is green
+# again and, when asked, when a run passes. In cicd-* workflows, call this from
+# a job whose 'if:' starts with '!cancelled()' and that needs every other job.
 # Without either webhook secret it only warns and writes the step summary.
 
 on:
@@ -50,6 +49,12 @@ on:
       TEAMS_NOTIFICATION_UPDATES_WEBHOOK_URL:
         description: "Microsoft Teams webhook URL for successful publish and deploy updates"
         required: false
+
+# Group notifications by the caller's run and attempt, separate from the caller.
+# Do not cancel notices in progress or make separate pipeline runs wait.
+concurrency:
+  group: notify-pipeline-status-${{ github.run_id }}-${{ github.run_attempt }}
+  cancel-in-progress: false
 
 permissions: {}
 

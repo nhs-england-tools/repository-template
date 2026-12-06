@@ -1911,7 +1911,7 @@ function test-security-readiness-precommit-order() {
   return 0
 }
 
-# Confirm CI enforces execution after pipeline contract, not just display order.
+# Confirm CI runs security readiness in parallel with the pipeline contract job.
 function test-security-readiness-ci-order() {
 
   # Arrange
@@ -1921,7 +1921,7 @@ function test-security-readiness-ci-order() {
   jobs="$(yq -o=json '.jobs' "$TEST_REPO_ROOT/.github/workflows/stage-1-commit.yaml")"
   # Assert
   assert-equal 'check-pipeline-contract check-security-readiness' "$(jq -r 'keys_unsorted | map(select(IN("check-pipeline-contract", "check-security-readiness", "check-workflow-security", "check-repository-readiness"))) | join(" ")' <<< "$jobs")" 'CI job definition order and consolidation'
-  assert-equal 'check-pipeline-contract' "$(jq -r '."check-security-readiness".needs' <<< "$jobs")" 'CI execution dependency'
+  assert-equal false "$(jq -r '."check-security-readiness" | has("needs")' <<< "$jobs")" 'CI job has no execution dependency'
   assert-equal true "$(jq -r 'any(."check-security-readiness".steps[]?; .run == "make lint-security-readiness check=all")' <<< "$jobs")" 'CI runs the canonical target'
 
   return 0

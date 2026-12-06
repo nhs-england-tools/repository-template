@@ -1,6 +1,8 @@
 name: "🔀 CI/CD pull request"
 
-# The total recommended execution time for the "CI/CD Pull Request" workflow is around 20 minutes.
+# Run the commit, test, build and acceptance stages for pull requests, merge
+# queues and pushes to main. Notify the team about the health of main. Aim to
+# finish all stages in about 20 minutes.
 
 on:
   push:
@@ -9,8 +11,8 @@ on:
     types: [opened, reopened, synchronize]
   merge_group:
 
-# A newer commit cancels the run for an older one, except on main, where each
-# run gets a group of its own and is never cancelled.
+# Newer runs cancel older runs for the same event and ref outside main.
+# On main, the group is scoped to the event and commit without cancellation.
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
@@ -64,68 +66,77 @@ jobs:
           VERSION: ${{ steps.variables.outputs.version }}
         run: |
           make list-variables
-  commit-stage: # Recommended maximum execution time is 2 minutes
+
+  # Recommended maximum execution time is 2 minutes.
+  commit-stage:
     name: "🔍 Commit stage"
     permissions:
       contents: read
     needs: [metadata]
     uses: ./.github/workflows/stage-1-commit.yaml
     with:
-      build_datetime_london: "${{ needs.metadata.outputs.build_datetime_london }}"
-      build_datetime: "${{ needs.metadata.outputs.build_datetime }}"
-      build_epoch: "${{ needs.metadata.outputs.build_epoch }}"
-      build_timestamp: "${{ needs.metadata.outputs.build_timestamp }}"
-      mise_version: "${{ needs.metadata.outputs.mise_version }}"
-      nodejs_version: "${{ needs.metadata.outputs.nodejs_version }}"
-      python_version: "${{ needs.metadata.outputs.python_version }}"
-      version: "${{ needs.metadata.outputs.version }}"
-  test-stage: # Recommended maximum execution time is 5 minutes
+      build_datetime_london: ${{ needs.metadata.outputs.build_datetime_london }}
+      build_datetime: ${{ needs.metadata.outputs.build_datetime }}
+      build_epoch: ${{ needs.metadata.outputs.build_epoch }}
+      build_timestamp: ${{ needs.metadata.outputs.build_timestamp }}
+      mise_version: ${{ needs.metadata.outputs.mise_version }}
+      nodejs_version: ${{ needs.metadata.outputs.nodejs_version }}
+      python_version: ${{ needs.metadata.outputs.python_version }}
+      version: ${{ needs.metadata.outputs.version }}
+
+  # Recommended maximum execution time is 5 minutes.
+  test-stage:
     name: "🧪 Test stage"
     permissions:
       contents: read
     needs: [metadata]
     uses: ./.github/workflows/stage-2-test.yaml
     with:
-      build_datetime_london: "${{ needs.metadata.outputs.build_datetime_london }}"
-      build_datetime: "${{ needs.metadata.outputs.build_datetime }}"
-      build_epoch: "${{ needs.metadata.outputs.build_epoch }}"
-      build_timestamp: "${{ needs.metadata.outputs.build_timestamp }}"
-      mise_version: "${{ needs.metadata.outputs.mise_version }}"
-      nodejs_version: "${{ needs.metadata.outputs.nodejs_version }}"
-      python_version: "${{ needs.metadata.outputs.python_version }}"
-      version: "${{ needs.metadata.outputs.version }}"
+      build_datetime_london: ${{ needs.metadata.outputs.build_datetime_london }}
+      build_datetime: ${{ needs.metadata.outputs.build_datetime }}
+      build_epoch: ${{ needs.metadata.outputs.build_epoch }}
+      build_timestamp: ${{ needs.metadata.outputs.build_timestamp }}
+      mise_version: ${{ needs.metadata.outputs.mise_version }}
+      nodejs_version: ${{ needs.metadata.outputs.nodejs_version }}
+      python_version: ${{ needs.metadata.outputs.python_version }}
+      version: ${{ needs.metadata.outputs.version }}
     secrets:
       SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
-  build-stage: # Recommended maximum execution time is 3 minutes
+
+  # Recommended maximum execution time is 3 minutes.
+  build-stage:
     name: "🏗️ Build stage"
     permissions:
       contents: read
     needs: [metadata, commit-stage, test-stage]
     uses: ./.github/workflows/stage-3-build.yaml
     with:
-      build_datetime_london: "${{ needs.metadata.outputs.build_datetime_london }}"
-      build_datetime: "${{ needs.metadata.outputs.build_datetime }}"
-      build_epoch: "${{ needs.metadata.outputs.build_epoch }}"
-      build_timestamp: "${{ needs.metadata.outputs.build_timestamp }}"
-      mise_version: "${{ needs.metadata.outputs.mise_version }}"
-      nodejs_version: "${{ needs.metadata.outputs.nodejs_version }}"
-      python_version: "${{ needs.metadata.outputs.python_version }}"
-      version: "${{ needs.metadata.outputs.version }}"
-  acceptance-stage: # Recommended maximum execution time is 10 minutes
+      build_datetime_london: ${{ needs.metadata.outputs.build_datetime_london }}
+      build_datetime: ${{ needs.metadata.outputs.build_datetime }}
+      build_epoch: ${{ needs.metadata.outputs.build_epoch }}
+      build_timestamp: ${{ needs.metadata.outputs.build_timestamp }}
+      mise_version: ${{ needs.metadata.outputs.mise_version }}
+      nodejs_version: ${{ needs.metadata.outputs.nodejs_version }}
+      python_version: ${{ needs.metadata.outputs.python_version }}
+      version: ${{ needs.metadata.outputs.version }}
+
+  # Recommended maximum execution time is 10 minutes.
+  acceptance-stage:
     name: "✅ Acceptance stage"
     permissions:
       contents: read
     needs: [metadata, build-stage]
     uses: ./.github/workflows/stage-4-acceptance.yaml
     with:
-      build_datetime_london: "${{ needs.metadata.outputs.build_datetime_london }}"
-      build_datetime: "${{ needs.metadata.outputs.build_datetime }}"
-      build_epoch: "${{ needs.metadata.outputs.build_epoch }}"
-      build_timestamp: "${{ needs.metadata.outputs.build_timestamp }}"
-      mise_version: "${{ needs.metadata.outputs.mise_version }}"
-      nodejs_version: "${{ needs.metadata.outputs.nodejs_version }}"
-      python_version: "${{ needs.metadata.outputs.python_version }}"
-      version: "${{ needs.metadata.outputs.version }}"
+      build_datetime_london: ${{ needs.metadata.outputs.build_datetime_london }}
+      build_datetime: ${{ needs.metadata.outputs.build_datetime }}
+      build_epoch: ${{ needs.metadata.outputs.build_epoch }}
+      build_timestamp: ${{ needs.metadata.outputs.build_timestamp }}
+      mise_version: ${{ needs.metadata.outputs.mise_version }}
+      nodejs_version: ${{ needs.metadata.outputs.nodejs_version }}
+      python_version: ${{ needs.metadata.outputs.python_version }}
+      version: ${{ needs.metadata.outputs.version }}
+
   # Report the outcome of every job in needs, including failures.
   notify:
     name: "📣 Notify pipeline status"

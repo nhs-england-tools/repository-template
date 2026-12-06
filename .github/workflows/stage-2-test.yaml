@@ -1,5 +1,8 @@
 name: "🧪 Test stage"
 
+# Run the type checks and unit tests, then run static analysis if Sonar is
+# configured.
+
 on:
   workflow_call:
     inputs:
@@ -40,6 +43,12 @@ on:
         description: "SonarQube Cloud token for static analysis"
         required: false
 
+# Group this stage by the caller's run and attempt, separately from the caller.
+# Do not cancel tests in progress or make separate pipeline runs wait.
+concurrency:
+  group: stage-2-test-${{ github.run_id }}-${{ github.run_attempt }}
+  cancel-in-progress: false
+
 permissions: {}
 
 jobs:
@@ -71,13 +80,14 @@ jobs:
       - name: "📤 Save test results"
         run: |
           echo "Nothing to save"
+
   perform-static-analysis:
     name: "🔬 Perform static analysis"
-    needs: [test-unit]
     runs-on: ubuntu-26.04
     permissions:
       contents: read
     timeout-minutes: 5
+    needs: [test-unit]
     env:
       IS_SONAR_DISABLED: ${{ vars.SONAR_DISABLED == 'true' }}
       HAS_SONAR_CONFIGURATION: ${{ github.event_name != 'merge_group' && vars.SONAR_DISABLED != 'true' && secrets.SONAR_TOKEN != '' && vars.SONAR_ORGANISATION_KEY != '' && vars.SONAR_PROJECT_KEY != '' }}
@@ -103,8 +113,6 @@ jobs:
       - name: "🔬 Perform static analysis"
         if: env.HAS_SONAR_CONFIGURATION == 'true'
         uses: SonarSource/sonarqube-scan-action@59202af334b4ba7b5db01b701b8e79f8b3bef0f4 # v8.5.0
-        env:
-          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
         with:
           # Each adopting Engineering team maintains sonar.*.coverage.reportPaths
           # and sonar.exclusions for its tests and generated files.
@@ -115,6 +123,8 @@ jobs:
             -Dsonar.exclusions=.mise/locks/**/package.json
             -Dsonar.sourceEncoding=UTF-8
             -Dsonar.qualitygate.wait=true
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
       - name: "🚫 Skip static analysis"
         if: env.HAS_SONAR_CONFIGURATION != 'true'
         env:
