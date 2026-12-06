@@ -67,6 +67,22 @@ modules. `make test-slow` includes template suites that need a Docker daemon.
 lifecycle with the project's build, type checks, security checks and other
 required quality gates.
 
+## Name your pull request 🏷️
+
+The title of the pull request becomes the squash commit on `main` and
+contributes to the release. Use
+[Conventional Commits](https://www.conventionalcommits.org/) in the form
+`type(optional scope): description`. These examples assume an existing release
+and no other unreleased commits. The first release is `1.0.0`:
+
+- `feat(api): add patient search` creates a minor release.
+- `fix: handle an empty NHS number` creates a patch release.
+- `docs: explain the release flow` creates no release.
+
+Add `!` before the colon for a breaking change. The
+[quick reference](../docs/guides/template/Publish_releases.md#quick-reference-for-contributors-)
+lists every type and explains the title check.
+
 ## Open a pull request 🔀
 
 CI runs on pull requests, the merge queue and pushes to `main`, not on a pushed
@@ -74,6 +90,9 @@ branch alone. Open a draft pull request to see CI results early.
 
 Use the [pull request template](PULL_REQUEST_TEMPLATE.md) and:
 
+- Sign every commit on your branch. GitHub checks branch commits against the
+  signed commits rule, so an unsigned commit can block the squash merge. See
+  [Sign Git commits](../docs/guides/template/Sign_Git_commits.md).
 - Explain what changed and why. Link the related issue or decision where
   relevant.
 - List the commands you ran and their results. If a check could not run, say
@@ -117,5 +136,6 @@ follow
 open the setup issue in the new repository and complete its checklist in an
 initial setup pull request. Ask a project maintainer and the relevant security
 or policy owner to review the changes before closing the issue and accepting
-contributions. This template is a starting point, not a complete contribution
-process for every NHS project.
+contributions. Tailor this guide to the project's setup, tests, review rules and
+release process as described in the setup guide. This template is a starting
+point, not a complete contribution process for every NHS project.
