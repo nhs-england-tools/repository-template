@@ -2,7 +2,7 @@
 #
 # Input: an array of configuration documents, the template file first and the
 # drop-in files after it in sorted order. A gate in a later document with the
-# same name overrides the fields it sets. Output: {max_blocks, gates} holding
+# same name overrides the fields it sets. Output: {max_blocks, budget, gates} holding
 # only the enabled gates with every field resolved. A violation raises an
 # error that names the gate and the field.
 #
@@ -45,17 +45,19 @@ def resolve($name; $gate):
 # Main pipeline.
 
 # Merge the documents in order. Keys are checked per document, the defaults and
-# max_blocks of later files win, and same-name gates merge field by field while
-# keeping the order in which a name first appeared.
+# max_blocks and budget of later files win, and same-name gates merge field by
+# field while keeping the order in which a name first appeared.
 require(type == "array" and length > 0 and all(.[]; type == "object"); "each configuration file must be a mapping")
 | reduce .[] as $doc (
-    {defaults: {}, max_blocks: null, order: [], by: {}};
-    ($doc | only(["version", "defaults", "max_blocks", "gates"]; "configuration")) as $_
+    {defaults: {}, max_blocks: null, budget: 100, order: [], by: {}};
+    ($doc | only(["version", "defaults", "max_blocks", "budget", "gates"]; "configuration")) as $_
     | require($doc.version == 1; "version must be 1")
     | require(($doc.defaults // {}) | type == "object"; "defaults must be a mapping")
     | require(($doc.gates // []) | type == "array"; "gates must be a list")
+    | require(($doc | has("budget") | not) or ($doc.budget | whole(3; 119)); "budget must be a whole number of seconds from 3 to 119")
     | .defaults += ($doc.defaults // {})
     | if $doc | has("max_blocks") then .max_blocks = $doc.max_blocks else . end
+    | if $doc | has("budget") then .budget = $doc.budget else . end
     | reduce ($doc.gates // [])[] as $gate (
         .;
         require($gate | type == "object"; "each gate must be a mapping")
@@ -70,6 +72,7 @@ require(type == "array" and length > 0 and all(.[]; type == "object"); "each con
 # Resolve every gate against the defaults. max_blocks falls back to 1.
 | {
     max_blocks: ($merged.max_blocks // 1 | require(whole(1; 5); "max_blocks must be a whole number from 1 to 5")),
+    budget: ($merged.budget | floor),
     gates: [$merged.order[] as $name | resolve($name; $merged.defaults + $merged.by[$name])]
   }
 # Names are already unique by construction, so this guards against a future change.

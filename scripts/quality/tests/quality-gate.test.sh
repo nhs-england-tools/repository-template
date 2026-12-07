@@ -59,6 +59,7 @@ function main() {
   # first, so the short ones fill the gaps and none starts late
   test-run-suite \
     test-quality-gate-reports-gates-the-time-budget-did-not-allow \
+    test-quality-gate-default-budget-reports-an-incomplete-gate \
     test-quality-gate-lets-the-processes-of-a-stopped-gate-clean-up \
     test-quality-gate-times-out-a-gate-and-stops-its-process-group \
     test-quality-gate-warnings-have-diagnostic-context \
@@ -2615,6 +2616,12 @@ function test-quality-gate-rejects-invalid-gate-configuration() {
   gate-assert-invalid 'version: 1\ngates:\n  - {name: a, target: lint, exclude_paths: [""]}\n' "exclude_paths must be a list of non-empty globs"
   gate-assert-invalid 'version: 1\ngates:\n  - {name: a, target: lint, description: {owner: me}}\n' "description must be text"
   gate-assert-invalid 'version: 1\nmax_blocks: 1.5\n' "max_blocks must be a whole number from 1 to 5"
+  gate-assert-invalid 'version: 1\nbudget: 1\n' "budget must be a whole number of seconds from 3 to 119"
+  gate-assert-invalid 'version: 1\nbudget: 2\n' "budget must be a whole number of seconds from 3 to 119"
+  gate-assert-invalid 'version: 1\nbudget: 0\n' "budget must be a whole number of seconds from 3 to 119"
+  gate-assert-invalid 'version: 1\nbudget: 120\n' "budget must be a whole number of seconds from 3 to 119"
+  gate-assert-invalid 'version: 1\nbudget: 1.5\n' "budget must be a whole number of seconds from 3 to 119"
+  gate-assert-invalid 'version: 1\nbudget: null\n' "budget must be a whole number of seconds from 3 to 119"
   gate-assert-invalid 'version: 2\n' "version must be 1"
   gate-assert-invalid 'version: 1\nowner: me\n' "unknown key(s): owner"
   gate-assert-invalid 'version: 1\ngates:\n  - {name: a}\n' "target must be a Make target name"
@@ -2676,6 +2683,11 @@ function test-quality-gate-accepts-whole-numbers-written-as-decimals() {
   # Assert
   assert-matches "$TEST_STDOUT" 'lint +lint +block +120s '
   assert-matches "$TEST_STDOUT" 'test +test-quality-gate +block +120s '
+  # Act
+  printf 'version: 1\nbudget: 3\n' > scripts/config/quality-gates.d/budget.yaml
+  test-capture "$SCRIPT" list
+  # Assert
+  assert-equal 0 "$TEST_STATUS" "minimum budget is accepted"
 
   return 0
 }
@@ -2734,6 +2746,58 @@ function test-quality-gate-ignores-warnings-while-reading-the-configuration() {
 
 # ==============================================================================
 # Time limits
+
+function test-quality-gate-default-budget-reports-an-incomplete-gate() {
+
+  # Arrange
+  gate-create-repo
+  gate-commit-file scripts/config/quality-gates.d/extra.yaml $'version: 1\ngates:\n  - {name: extra, target: extra, timeout: 30}'
+  # shellcheck source=scripts/quality/quality-gate.sh
+  source <(sed "$SCRIPT_MAIN_STRIP_PATTERN" "$SCRIPT")
+  STATE_DIR="$PWD/.git/quality-gate"
+  # Advance the clock instead of waiting for three long-running gates.
+  function run-with-limit() {
+    local limit="$1" log="$2" duration
+    case "${*: -1}" in
+      lint) duration=29 ;;
+      test-quality-gate) duration=59 ;;
+      extra) duration=15 ;;
+      *) return 1 ;;
+    esac
+    : > "$log"
+    if (( limit < duration )); then
+      SECONDS=$((SECONDS + limit))
+      return 124
+    fi
+    SECONDS=$((SECONDS + duration))
+    return 0
+  }
+  # Act
+  test-capture handle-stop "" false missing
+  # Assert
+  assert-equal 0 "$TEST_STATUS" "$EXIT_STATUS_LABEL"
+  assert-contains "$TEST_STDOUT" "extra did not finish within the time budget"
+  assert-contains "$TEST_STDOUT" "unknown, not passed"
+  assert-equal incomplete "$(jq -r '.gates[2].state' .git/quality-gate/last-run.json)" "default budget"
+
+  # A project drop-in can reduce the budget without editing the template.
+  gate-commit-file scripts/config/quality-gates.d/budget.yaml $'version: 1\nbudget: 90'
+  # Act
+  test-capture handle-stop "" false missing
+  # Assert
+  assert-equal 0 "$TEST_STATUS" "$EXIT_STATUS_LABEL"
+  assert-contains "$TEST_STDOUT" "extra was not run, the time budget was used up"
+  assert-equal not-run "$(jq -r '.gates[2].state' .git/quality-gate/last-run.json)" "drop-in budget"
+
+  export QUALITY_GATE_BUDGET=110
+  # Act
+  test-capture handle-stop "" false missing
+  # Assert
+  assert-equal 0 "$TEST_STATUS" "$EXIT_STATUS_LABEL"
+  assert-equal pass "$(jq -r '.gates[2].state' .git/quality-gate/last-run.json)" "environment override"
+
+  return 0
+}
 
 function test-quality-gate-times-out-a-gate-and-stops-its-process-group() {
 

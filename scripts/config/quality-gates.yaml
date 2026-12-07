@@ -43,6 +43,10 @@ version: 1
 # agent turn that costs AI credits.
 max_blocks: 3
 
+# Seconds for all Stop hook gates together, from 3 to 119. Allow time for setup
+# and reporting within the hook's 120-second timeout.
+budget: 100
+
 defaults:
   mode: block
   timeout: 10

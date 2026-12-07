@@ -21,8 +21,7 @@ set -euo pipefail
 #   scope={changed,all}          # 'changed' skips a gate whose 'paths' match no
 #                                # changed file, default is 'changed'
 #   hours=1..8                   # Length of a pause, default is '1'
-#   QUALITY_GATE_BUDGET=seconds  # Time all gates may use in the hook, default
-#                                # is '240'
+#   QUALITY_GATE_BUDGET=seconds  # Override the Stop hook budget in the config
 #   VERBOSE=true                 # Show all the executed commands, default is
 #                                # 'false'
 #
@@ -386,11 +385,6 @@ function decide-stop() {
   local session="$1" active="$2" scratch="$3" state="$STATE_DIR" baseline="" pause=none config source start="" max_blocks blocks=0 budget="${QUALITY_GATE_BUDGET:-}"
   local session_status="$4" selection_reason=not-evaluated selection_scope=none
   local current="$scratch/current" changes="$scratch/changes" known=true guard_note="" notes message snapshot_ok=true selected fallback_base=""
-  if [[ $budget =~ ^[0-9]{1,6}$ ]] && (( 10#$budget > 0 )); then
-    budget=$((10#$budget))
-  else
-    budget=240
-  fi
   if ! create-state-dir; then
     emit-allow "Quality gate: cannot create its state directory $state, so no gate ran and verification is unknown. Inspect that path and verify with 'make quality-gate'."
     return 0
@@ -422,6 +416,14 @@ function decide-stop() {
     finish-turn "$state" "$session"
     note-hook "$state" Stop "$session" invalid-configuration "$session_status" "$selection_reason" "$selection_scope"
     emit-allow "Quality gate: no gate ran and verification is unknown. $(< "$scratch/config-errors") Inspect $CONFIG_FILE and $CONFIG_DIR from $(describe-source "$source" "$start") Verify with 'make quality-gate-list' and 'make quality-gate'."
+    return 0
+  fi
+  if [[ $budget =~ ^[0-9]{1,6}$ ]] && (( 10#$budget > 0 )); then
+    budget=$((10#$budget))
+  elif ! budget="$(jq -er 'if has("budget") then .budget | select(type == "number" and . == floor and . >= 3 and . <= 119) | floor else 100 end' <<< "$config")"; then
+    finish-turn "$state" "$session"
+    note-hook "$state" Stop "$session" invalid-configuration "$session_status" "$selection_reason" "$selection_scope"
+    emit-allow "Quality gate: the configured budget is invalid, so no gate ran and verification is unknown. Inspect $CONFIG_FILE and $CONFIG_DIR from $(describe-source "$source" "$start") Verify with 'make quality-gate-list' and 'make quality-gate'."
     return 0
   fi
   # Rules from the start of the turn may print a whole number as 1.0

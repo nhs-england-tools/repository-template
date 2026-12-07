@@ -189,6 +189,14 @@ expected.
   report names it. The editor may interrupt the hook earlier, including when you
   cancel the turn. Forced termination can leave a process running after the hook
   ends.
+- The Stop hook gives all gates a shared `budget` of 100 seconds, configured in
+  `quality-gates.yaml` or a drop-in. It must be a whole number from 3 to 119
+  seconds, below the editor's 120-second timeout. The budget starts when gate
+  execution begins, so the remaining time for setup and reporting is not
+  guaranteed. Gates cut short or not run because of the budget are unknown, not
+  passed. `QUALITY_GATE_BUDGET` overrides the configuration with a positive
+  whole number of seconds with at most six digits. A higher override can remove
+  the headroom. Manual `make quality-gate` runs have no shared budget.
 - The report is cut to the last lines of each failing gate and about 8 KB in
   total. If even the list of gates does not fit, the report says how many it
   left out and where to find the full results.
