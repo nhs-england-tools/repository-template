@@ -181,18 +181,45 @@ config:: # Configure development environment (common) @Configuration
 
 clean:: # Remove files ignored by Git and the empty directories left behind (common) - optional: CONFIRM=[true to delete, default is a preview only], UNTRACKED=[true to also remove untracked files, staged files are kept], UNSTAGED=[true to also discard unstaged changes to tracked files, staged changes are kept] @Operations
 	cd "$(REPOSITORY_ROOT_DIR)"
-	echo "Git cleanup covers the whole repository at $$(pwd -P)"
+	source scripts/cicd/github-actions.lib.sh
+	set -o pipefail
+	shopt -s lastpipe
+	root="$$(pwd -P)"
+	echo "Git cleanup covers the whole repository at $$root"
 	mode=-X
 	if [[ "$(UNTRACKED)" =~ ^(true|yes|y|on|1|TRUE|YES|Y|ON)$$ ]]; then
 		mode=-x
 	fi
+	# Keep nested repositories and the Git directories they store in this tree.
+	# Git removes an ignored or untracked parent whole, so stop before that.
+	excluded=(-name .git -o -path '*/.git/*')
+	find . -name .git -prune ! -path ./.git -print0 | while IFS= read -r -d '' git; do
+		paths=("$${git%/.git}")
+		line=""
+		if [[ -f "$$git" ]]; then line="$$(< "$$git")"; fi
+		if [[ "$$line" == "gitdir: "* ]] && gitdir="$$(cd "$${git%/.git}" && cd "$${line#gitdir: }" 2> /dev/null && pwd -P)" \
+			&& [[ "$$gitdir" == "$$root"/* && "$$gitdir" != "$$root"/.git/* ]]; then
+			paths+=(".$${gitdir#"$$root"}")
+			if [[ -n "$$(git clean -n -d $$mode -- ":(literal)$${gitdir#"$$root"/}")" ]]; then
+				print-diagnostic error "Git cleanup would remove '$${gitdir#"$$root"/}', the Git directory of '$${git#./}'. Nothing was removed. Move that Git directory out of the paths Git cleanup selects, then rerun"
+				exit 1
+			fi
+		fi
+		for path in "$${paths[@]}"; do
+			pattern="$$(sed 's/[][*?\\]/\\&/g' <<< "$$path")"
+			excluded+=(-o -path "$$pattern" -o -path "$$pattern/*")
+		done
+	done
+	find-empty-directories() {
+		find . -mindepth 1 \( "$${excluded[@]}" \) -o -type d -empty -print "$$@"
+	}
 	# An early exit, not an 'else' line, which the include guard would misread
 	if [[ ! "$(CONFIRM)" =~ ^(true|yes|y|on|1|TRUE|YES|Y|ON)$$ ]]; then
 		git clean -n -d $$mode
 		if [[ "$(UNSTAGED)" =~ ^(true|yes|y|on|1|TRUE|YES|Y|ON)$$ ]]; then
 			git diff --name-only | sed 's|^|Would discard unstaged changes in |'
 		fi
-		find . -mindepth 1 -type d -empty -not -path '*/.git/*' | sed 's|^\./|Would remove empty directory |'
+		find-empty-directories | sed 's|^\./|Would remove empty directory |'
 		echo "Preview only, run 'make clean CONFIRM=true' to delete"
 		echo "Add UNTRACKED=true to also remove untracked files and UNSTAGED=true to also discard unstaged changes"
 		exit 0
@@ -202,7 +229,7 @@ clean:: # Remove files ignored by Git and the empty directories left behind (com
 		git diff --name-only | sed 's|^|Discarding unstaged changes in |'
 		git restore -- .
 	fi
-	find . -mindepth 1 -type d -empty -not -path '*/.git/*' -print -delete | sed 's|^\./|Removing empty directory |'
+	find-empty-directories -delete | sed 's|^\./|Removing empty directory |'
 
 help: # Print help @Others
 	printf "\nUsage: \033[3m\033[93m[arg1=val1] [arg2=val2] \033[0m\033[0m\033[32mmake\033[0m\033[34m <command>\033[0m\n\n"

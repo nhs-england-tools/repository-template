@@ -2399,13 +2399,17 @@ function test-quality-gate-names-the-gate-list-it-used-without-a-baseline() {
   # Arrange
   gate-create-repo
   gate-commit-file scripts/config/quality-gates.d/off.yaml $'version: 1\ngates:\n  - {name: test, enabled: false}'
+  gate-make '[[ -r "${QUALITY_GATE_CHANGED_FILES:-}" ]] || exit 1; cp "$QUALITY_GATE_CHANGED_FILES" "$TEST_TMP/changed.nul"'
   # Act
   test-capture gate-send "$(gate-stop-json)"
   # Assert
   assert-equal "$LINT_CALL" "$(gate-calls)" "$MAKE_CALLS_LABEL"
+  assert-equal pass "$(jq -r "$FIRST_GATE_STATE_FILTER" .git/quality-gate/last-run.json)" 'fallback gate receives a readable file list'
   assert-contains "$TEST_STDOUT" 'The baseline file is absent at Stop.'
   assert-contains "$TEST_STDOUT" "The hook could not tell where the turn started, so it used the gate list from commit $(git rev-parse --short=7 HEAD)."
   gate-assert-selection-provenance valid missing-baseline all
+  test-capture cmp <(git ls-files -z --cached) "$TEST_TMP/changed.nul"
+  assert-equal 0 "$TEST_STATUS" 'fallback checks every tracked file'
 
   return 0
 }

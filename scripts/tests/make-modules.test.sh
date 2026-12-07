@@ -79,6 +79,12 @@ function main() {
     test-make-reports-missing-mise-as-a-diagnostic \
     test-make-reports-untrusted-mise-config-as-a-diagnostic \
     test-make-runs-shared-cleanup-at-the-repository-root \
+    test-make-clean-preview-skips-nested-repositories \
+    test-make-clean-preserves-nested-repositories \
+    test-make-clean-options-preserve-nested-repositories \
+    test-make-clean-preserves-a-separate-git-directory \
+    test-make-clean-preview-refuses-to-remove-a-separate-git-directory \
+    test-make-clean-refuses-to-remove-a-separate-git-directory \
     test-make-keeps-the-service-directory-for-version-files
 
   return 0
@@ -895,6 +901,115 @@ function test-make-runs-shared-cleanup-at-the-repository-root() {
   return 0
 }
 
+function test-make-clean-preview-skips-nested-repositories() {
+
+  # Arrange
+  prepare-nested-cleanup
+  # Act
+  run-make clean
+  # Assert
+  assert-equal 0 "$TEST_STATUS" "$EXIT_STATUS_LABEL: $TEST_STDERR"
+  assert-contains "$TEST_STDOUT" "Would remove empty directory ordinary empty/leaf"
+  assert-not-contains "$TEST_STDOUT" "nested module/empty"
+  assert-not-contains "$TEST_STDOUT" "nested checkout/empty"
+  assert-not-contains "$TEST_STDOUT" ".git/empty"
+  assert-file-exists "$TEST_TMP/tree/nested module/empty"
+  assert-file-exists "$TEST_TMP/tree/nested checkout/empty"
+  assert-file-exists "$TEST_TMP/tree/ordinary empty/leaf"
+
+  return 0
+}
+
+function test-make-clean-preserves-nested-repositories() {
+
+  # Arrange
+  prepare-nested-cleanup
+  # Act
+  CONFIRM=true run-make clean
+  # Assert
+  assert-equal 0 "$TEST_STATUS" "$EXIT_STATUS_LABEL: $TEST_STDERR"
+  assert-contains "$TEST_STDOUT" "Removing empty directory ordinary empty/leaf"
+  assert-file-not-exists "$TEST_TMP/tree/ordinary empty"
+  assert-file-exists "$TEST_TMP/tree/nested module/empty"
+  assert-file-exists "$TEST_TMP/tree/nested checkout/empty"
+  assert-file-exists "$TEST_TMP/tree/.git/empty"
+  assert-file-exists "$TEST_TMP/tree/nested checkout/.git/empty"
+
+  return 0
+}
+
+function test-make-clean-options-preserve-nested-repositories() {
+
+  # Arrange
+  prepare-nested-cleanup
+  printf 'staged\n' > "$TEST_TMP/tree/tracked"
+  git -C "$TEST_TMP/tree" add Makefile scripts tracked
+  printf 'unstaged\n' > "$TEST_TMP/tree/tracked"
+  touch "$TEST_TMP/tree/untracked"
+  # Act
+  CONFIRM=true UNTRACKED=true UNSTAGED=true run-make clean
+  # Assert
+  assert-equal 0 "$TEST_STATUS" "$EXIT_STATUS_LABEL: $TEST_STDERR"
+  assert-file-not-exists "$TEST_TMP/tree/untracked"
+  assert-equal staged "$(< "$TEST_TMP/tree/tracked")" "staged contents"
+  assert-file-exists "$TEST_TMP/tree/nested module/empty"
+  assert-file-exists "$TEST_TMP/tree/nested checkout/empty"
+
+  return 0
+}
+
+function test-make-clean-preserves-a-separate-git-directory() {
+
+  # Arrange
+  prepare-separate-git-directory
+  printf '*.tmp\n' > "$TEST_TMP/tree/.gitignore"
+  mkdir -p "$TEST_TMP/tree/metadata/empty"
+  touch "$TEST_TMP/tree/root.tmp"
+  # Act
+  CONFIRM=true run-make clean
+  # Assert
+  assert-equal 0 "$TEST_STATUS" "$EXIT_STATUS_LABEL: $TEST_STDERR"
+  assert-file-not-exists "$TEST_TMP/tree/root.tmp"
+  assert-file-not-exists "$TEST_TMP/tree/metadata/empty"
+  assert-file-exists "$TEST_TMP/tree/metadata/nested [git]/objects/info"
+  test-capture git -C "$TEST_TMP/tree/nested checkout" rev-parse --git-dir
+  assert-equal 0 "$TEST_STATUS" "nested checkout: $TEST_STDERR"
+
+  return 0
+}
+
+function test-make-clean-preview-refuses-to-remove-a-separate-git-directory() {
+
+  # Arrange
+  prepare-separate-git-directory
+  printf 'metadata/\n' > "$TEST_TMP/tree/.gitignore"
+  # Act
+  run-make clean
+  # Assert
+  assert-matches "$TEST_STATUS" "$FAILURE_STATUS_PATTERN" "$EXIT_STATUS_LABEL"
+  assert-contains "$TEST_STDERR" "metadata/nested [git]"
+  assert-not-contains "$TEST_STDOUT" "Would remove metadata/"
+
+  return 0
+}
+
+function test-make-clean-refuses-to-remove-a-separate-git-directory() {
+
+  # Arrange
+  prepare-separate-git-directory
+  printf 'metadata/\n' > "$TEST_TMP/tree/.gitignore"
+  touch "$TEST_TMP/tree/metadata/cache.tmp"
+  # Act
+  CONFIRM=true run-make clean
+  # Assert
+  assert-matches "$TEST_STATUS" "$FAILURE_STATUS_PATTERN" "$EXIT_STATUS_LABEL"
+  assert-contains "$TEST_STDERR" "metadata/nested [git]"
+  assert-file-exists "$TEST_TMP/tree/metadata/cache.tmp"
+  assert-file-exists "$TEST_TMP/tree/metadata/nested [git]/objects/info"
+
+  return 0
+}
+
 function test-make-keeps-the-service-directory-for-version-files() {
 
   # Arrange
@@ -914,6 +1029,42 @@ function test-make-keeps-the-service-directory-for-version-files() {
 
 # ==============================================================================
 # Helpers
+
+# Set up a real submodule and an independent nested Git checkout.
+function prepare-nested-cleanup() {
+
+  copy-core
+  copy-docker-scripts
+  mkdir -p "$TEST_TMP/child"
+  git init -q "$TEST_TMP/child"
+  git -C "$TEST_TMP/child" -c user.name=Fixture -c user.email=fixture@example.invalid \
+    -c core.hooksPath=/dev/null commit --allow-empty -q -m fixture
+  git init -q "$TEST_TMP/tree"
+  git -C "$TEST_TMP/tree" -c protocol.file.allow=always submodule add -q "$TEST_TMP/child" "nested module"
+  git init -q "$TEST_TMP/tree/nested checkout"
+  mkdir -p "$TEST_TMP/tree/nested module/empty" "$TEST_TMP/tree/nested checkout/empty" \
+    "$TEST_TMP/tree/nested checkout/.git/empty" "$TEST_TMP/tree/.git/empty" \
+    "$TEST_TMP/tree/ordinary empty/leaf"
+  test-isolate-path make
+  test-stub docker
+
+  return 0
+}
+
+# Set up a nested checkout whose Git directory is stored at 'metadata/nested
+# [git]', a path with characters that 'find -path' treats as a pattern.
+function prepare-separate-git-directory() {
+
+  copy-core
+  copy-docker-scripts
+  git init -q "$TEST_TMP/tree"
+  mkdir -p "$TEST_TMP/tree/metadata" "$TEST_TMP/tree/nested checkout"
+  git init -q --separate-git-dir "$TEST_TMP/tree/metadata/nested [git]" "$TEST_TMP/tree/nested checkout"
+  test-isolate-path make
+  test-stub docker
+
+  return 0
+}
 
 # Prepare the real Make entrypoint with a recording suite runner. A selection
 # named in FAIL_TEST_SELECTION fails. One named in UNAVAILABLE_TEST_SELECTION

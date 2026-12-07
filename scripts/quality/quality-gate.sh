@@ -1298,6 +1298,13 @@ function execute-gates() {
   # Gates run from other directories, so the private result path is absolute
   logs="$(cd "$logs" && pwd)" || return 1
   RESULT_NAME=() RESULT_TARGET=() RESULT_MODE=() RESULT_STATE=() RESULT_RC=() RESULT_SECONDS=() RESULT_LOG=()
+  if [[ -z $changes ]]; then
+    changes="$logs/all-files.nul"
+    git ls-files -z --cached > "$changes" || {
+      print-diagnostic error "Quality gate: tracked files could not be listed, so gates were not run. Inspect the Git errors above and verify with 'make quality-gate scope=all'. $RECOVERY_SCOPE"
+      return 1
+    }
+  fi
   while IFS=$'\x1f' read -r name target mode timeout patterns; do
     log="$logs/$name.log"
     if ! remove-files "$logs/$name.result" "$log"; then

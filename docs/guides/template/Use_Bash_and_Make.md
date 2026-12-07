@@ -505,8 +505,13 @@ These options control the shared Git recipe:
 The default selection uses `git clean -d -X`. With `UNTRACKED=true`, it uses
 `git clean -d -x`. Both can include local configuration, caches and virtual
 environments. Confirmed cleanup also removes empty directories outside Git's
-metadata. `UNSTAGED=true` uses `git restore -- .`, so a partially staged file
-returns to its staged contents, not necessarily to `HEAD`.
+metadata and nested Git repositories, including submodules. It also keeps any
+Git directory that a nested checkout stores elsewhere in this repository. If the
+selected files would include that directory, cleanup stops before removing
+anything. The preview lists directories that are already empty, but can miss
+parent directories that become empty during cleanup. `UNSTAGED=true` uses
+`git restore -- .`, so a partially staged file returns to its staged contents,
+not necessarily to `HEAD`.
 
 The following examples assume the `my-shiny-app` image directory from
 [Build Docker images](Build_Docker_images.md#quick-start) exists. Each command
