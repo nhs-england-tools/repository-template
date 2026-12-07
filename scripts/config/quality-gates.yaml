@@ -44,6 +44,10 @@ defaults:
   timeout: 10
 
 gates:
+  - name: secrets
+    target: scan-secrets
+    description: Scan changed files for secrets
+    timeout: 30
   - name: format
     target: format
     paths: ["*.md"]

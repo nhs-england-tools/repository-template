@@ -16,10 +16,11 @@ make githooks-config
 make githooks-run
 ```
 
-`make githooks-run` runs the configured hooks against all files. The secret hook
-uses `check=whole-history`, which scans committed history rather than newly
-staged content. Run `make scan-secrets check=all` to check local changes before
-committing. See [Scan secrets](Scan_secrets.md) for scopes and limitations.
+`make githooks-run` runs the configured hooks against all files. The secret
+hooks scan committed history and staged changes. The staged scan reads the Git
+index even when the hooks are run against all files. Run
+`make scan-secrets check=all` to check other local changes. See
+[Scan secrets](Scan_secrets.md) for scopes and limitations.
 
 ## What runs on commit 🔍
 

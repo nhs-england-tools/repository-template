@@ -32,6 +32,8 @@ function main() {
     test-scan-secrets-docker-rejects-unreadable-history \
     test-scan-secrets-docker-rejects-unreadable-older-history \
     test-scan-secrets-docker-scans-staged-files-before-first-commit \
+    test-scan-secrets-pre-commit-scans-history-and-staged-changes \
+    test-scan-secrets-docker-gate-scans-only-selected-files \
     test-scan-secrets-docker-respects-history-mode-ranges \
     test-scan-secrets-docker-passes-clean-history
 
@@ -153,6 +155,57 @@ function test-scan-secrets-docker-scans-staged-files-before-first-commit() {
   # Assert
   assert-equal 1 "$TEST_STATUS" "staged finding exit status"
   assert-contains "$TEST_STDOUT$TEST_STDERR" "review-fixture-rule" "staged finding"
+
+  return 0
+}
+
+function test-scan-secrets-docker-gate-scans-only-selected-files() {
+
+  # Arrange
+  create-scan-repository
+  cd "$TEST_TMP/repo"
+  printf 'review-fixture-%s\n' 12345678 > unselected.txt
+  printf 'clean\n' > selected.txt
+  printf 'selected.txt\0deleted.txt\0' > "$TEST_TMP/changed"
+  # Act
+  test-capture env QUALITY_GATE_ACTIVE=1 QUALITY_GATE_CHANGED_FILES="$TEST_TMP/changed" ./scripts/quality/scan-secrets.sh
+  # Assert
+  assert-equal 0 "$TEST_STATUS" "unselected finding is ignored"
+  printf 'review-fixture-%s\n' 87654321 > selected.txt
+  test-capture env QUALITY_GATE_ACTIVE=1 QUALITY_GATE_CHANGED_FILES="$TEST_TMP/changed" ./scripts/quality/scan-secrets.sh
+  assert-equal 1 "$TEST_STATUS" "selected finding fails"
+  assert-contains "$TEST_STDOUT$TEST_STDERR" "selected.txt" "relative finding path"
+  assert-contains "$TEST_STDOUT$TEST_STDERR" "review-fixture-rule" "selected finding"
+  printf 'selected.txt:review-fixture-rule:1\n' > scripts/config/.gitleaksignore
+  test-capture env QUALITY_GATE_ACTIVE=1 QUALITY_GATE_CHANGED_FILES="$TEST_TMP/changed" ./scripts/quality/scan-secrets.sh
+  assert-equal 0 "$TEST_STATUS" "relative fingerprint is ignored"
+
+  return 0
+}
+
+function test-scan-secrets-pre-commit-scans-history-and-staged-changes() {
+
+  # Arrange
+  test-isolate-path pre-commit python3 docker make
+  create-scan-repository
+  cd "$TEST_TMP/repo"
+  cp "$TEST_REPO_ROOT/scripts/config/pre-commit.yaml" scripts/config/pre-commit.yaml
+  # shellcheck disable=SC2016
+  printf 'scan-secrets:\n\tcheck=$(check) ./scripts/quality/scan-secrets.sh\n' > Makefile
+  printf 'review-fixture-%s\n' 12345678 > finding.txt
+  git add finding.txt
+  # Act
+  test-capture env PRE_COMMIT_HOME="$TEST_TMP/pre-commit" pre-commit run scan-secrets --config scripts/config/pre-commit.yaml
+  # Assert
+  assert-equal 0 "$TEST_STATUS" "committed history is clean"
+  test-capture env PRE_COMMIT_HOME="$TEST_TMP/pre-commit" pre-commit run scan-secrets-staged --config scripts/config/pre-commit.yaml
+  assert-equal 1 "$TEST_STATUS" "staged finding blocks commit"
+  assert-contains "$TEST_STDOUT$TEST_STDERR" "review-fixture-rule" "staged finding"
+  git commit -q -m 'commit synthetic finding'
+  git rm -q finding.txt
+  test-capture env PRE_COMMIT_HOME="$TEST_TMP/pre-commit" pre-commit run scan-secrets --config scripts/config/pre-commit.yaml
+  assert-equal 1 "$TEST_STATUS" "history finding blocks a deletion-only commit"
+  assert-contains "$TEST_STDOUT$TEST_STDERR" "review-fixture-rule" "historical finding"
 
   return 0
 }

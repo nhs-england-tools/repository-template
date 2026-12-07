@@ -68,12 +68,19 @@ Both manual modes collect changed paths. If collection fails, resolve the Git
 error and retry. Alternatively, run the underlying target directly and report
 the narrower verification. `scope=all` does not bypass collection.
 
-The default gates are `format`, `lint` and `test`. The `format` gate runs
-`make format` only for existing Markdown files changed during the current turn.
-It reads the exact NUL-separated changed-file list supplied by the Stop hook and
-applies the repository's existing Prettier ignore rules. If that list is
-missing, unreadable or invalid, the gate fails closed instead of formatting the
-whole repository.
+The default gates are `secrets`, `format`, `lint` and `test`. The `secrets` gate
+scans existing files changed during the turn, including untracked files. It
+skips deleted files and does not follow symbolic links. If the changed-file list
+is missing, unreadable or invalid, it fails without scanning. Run
+`make scan-secrets check=working-tree-changes` for a manual working-tree scan.
+Changes inside a nested repository are reported as a directory, so the gate
+fails and asks for a separate scan instead of claiming those files were checked.
+
+The `format` gate runs `make format` only for existing Markdown files changed
+during the current turn. It reads the exact NUL-separated changed-file list
+supplied by the Stop hook and applies the repository's existing Prettier ignore
+rules. If that list is missing, unreadable or invalid, the gate fails closed
+instead of formatting the whole repository.
 
 The gate does not run on commit. The Git pre-commit hooks in
 [`pre-commit.yaml`](../../../scripts/config/pre-commit.yaml) do that, including

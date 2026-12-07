@@ -31,7 +31,7 @@ function main() {
   QUALITY_FIXTURE_FORMAT='%s\n'
 
   # The caller's options must not reach the script under test
-  unset -v MISE_TOML match_version check BRANCH_NAME GITHUB_BASE_REF QUALITY_PR_BASE FORCE_USE_DOCKER GITHUB_ACTIONS
+  unset -v MISE_TOML match_version check BRANCH_NAME GITHUB_BASE_REF QUALITY_PR_BASE FORCE_USE_DOCKER GITHUB_ACTIONS QUALITY_GATE_ACTIVE QUALITY_GATE_CHANGED_FILES
   export FORCE_USE_DOCKER=false
 
   GITLEAKS_IMAGE=ghcr.io/gitleaks/gitleaks:v1.0.0@sha256:1111111111111111111111111111111111111111111111111111111111111111
@@ -41,6 +41,10 @@ function main() {
 
   test-run-suite \
     test-scan-secrets-defaults-to-whole-history \
+    test-scan-secrets-gate-scans-only-selected-existing-files \
+    test-scan-secrets-gate-rejects-invalid-file-lists \
+    test-scan-secrets-gate-rejects-changed-directories \
+    test-scan-secrets-gate-rejects-unreadable-files \
     test-scan-secrets-builds-the-command-for-each-mode \
     test-scan-secrets-adds-baseline-and-omits-missing-ignore-file \
     test-scan-secrets-adds-baseline-at-an-awkward-path \
@@ -72,6 +76,88 @@ function test-suite-setup() {
 }
 
 # ==============================================================================
+
+function test-scan-secrets-gate-scans-only-selected-existing-files() {
+
+  # Arrange
+  quality-create-fixture-repo a.txt untouched.txt
+  test-isolate-path
+  test-stub gitleaks 'if [[ " $* " == *" new.txt "* ]]; then exit 1; fi'
+  cd "$TEST_TMP/repo"
+  printf 'new\n' > new.txt
+  printf 'a.txt\0new.txt\0deleted.txt\0' > "$TEST_TMP/changed"
+  # Act
+  test-capture env QUALITY_GATE_ACTIVE=1 QUALITY_GATE_CHANGED_FILES="$TEST_TMP/changed" ./scripts/quality/scan-secrets.sh
+  # Assert
+  assert-equal 1 "$TEST_STATUS" "finding fails the gate"
+  assert-contains "$(test-stub-calls gitleaks)" "a.txt"
+  assert-contains "$(test-stub-calls gitleaks)" "new.txt"
+  assert-not-contains "$(test-stub-calls gitleaks)" "untouched.txt"
+  assert-not-contains "$(test-stub-calls gitleaks)" "deleted.txt"
+
+  return 0
+}
+
+function test-scan-secrets-gate-rejects-invalid-file-lists() {
+
+  # Arrange
+  quality-create-fixture-repo a.txt
+  test-isolate-path
+  test-stub gitleaks
+  cd "$TEST_TMP/repo"
+  printf 'a.txt' > "$TEST_TMP/invalid"
+  # Act
+  test-capture env QUALITY_GATE_ACTIVE=1 QUALITY_GATE_CHANGED_FILES="$TEST_TMP/invalid" ./scripts/quality/scan-secrets.sh
+  # Assert
+  assert-equal 1 "$TEST_STATUS" "invalid list fails"
+  assert-contains "$TEST_STDERR" "QUALITY_GATE_CHANGED_FILES"
+  assert-stub-not-called gitleaks
+  test-capture env QUALITY_GATE_ACTIVE=1 QUALITY_GATE_CHANGED_FILES="$TEST_TMP/missing" ./scripts/quality/scan-secrets.sh
+  assert-equal 1 "$TEST_STATUS" "missing list fails"
+  assert-contains "$TEST_STDERR" "QUALITY_GATE_CHANGED_FILES"
+  assert-stub-not-called gitleaks
+
+  return 0
+}
+
+function test-scan-secrets-gate-rejects-changed-directories() {
+
+  # Arrange
+  quality-create-fixture-repo a.txt
+  test-isolate-path
+  test-stub gitleaks
+  cd "$TEST_TMP/repo"
+  mkdir nested
+  printf 'nested\0' > "$TEST_TMP/changed"
+  # Act
+  test-capture env QUALITY_GATE_ACTIVE=1 QUALITY_GATE_CHANGED_FILES="$TEST_TMP/changed" ./scripts/quality/scan-secrets.sh
+  # Assert
+  assert-equal 1 "$TEST_STATUS" "unknown nested changes fail"
+  assert-contains "$TEST_STDERR" "nested"
+  assert-stub-not-called gitleaks
+
+  return 0
+}
+
+function test-scan-secrets-gate-rejects-unreadable-files() {
+
+  # Arrange
+  quality-create-fixture-repo a.txt
+  test-isolate-path
+  test-stub gitleaks
+  cd "$TEST_TMP/repo"
+  chmod 000 a.txt
+  printf 'a.txt\0' > "$TEST_TMP/changed"
+  # Act
+  test-capture env QUALITY_GATE_ACTIVE=1 QUALITY_GATE_CHANGED_FILES="$TEST_TMP/changed" ./scripts/quality/scan-secrets.sh
+  chmod 600 a.txt
+  # Assert
+  assert-equal 1 "$TEST_STATUS" "unreadable file fails"
+  assert-contains "$TEST_STDERR" "a.txt"
+  assert-stub-not-called gitleaks
+
+  return 0
+}
 
 function test-scan-secrets-defaults-to-whole-history() {
 

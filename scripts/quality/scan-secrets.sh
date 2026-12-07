@@ -19,6 +19,8 @@ set -euo pipefail
 #                                       # describes
 #   FORCE_USE_DOCKER=false              # Opt out of Docker when Gitleaks is
 #                                       # installed
+#   QUALITY_GATE_ACTIVE=1               # Scan only QUALITY_GATE_CHANGED_FILES
+#   QUALITY_GATE_CHANGED_FILES=path     # NUL-separated paths for the gate
 #   VERBOSE=true                        # Show all the executed commands,
 #                                       # default is 'false'
 #
@@ -51,6 +53,11 @@ function main() {
 
   cd "$(git rev-parse --show-toplevel)"
 
+  if [[ ${QUALITY_GATE_ACTIVE:-} == 1 ]]; then
+    run-gate-check || return "$?"
+    return 0
+  fi
+
   local check=${check:-whole-history}
   case $check in
     "all")
@@ -77,18 +84,55 @@ function main() {
   return 0
 }
 
+# Scan the existing files selected by the quality gate.
+function run-gate-check() {
+
+  local list="${QUALITY_GATE_CHANGED_FILES:-}" file='' rc=0
+  local -a files=()
+  if [[ -z $list || ! -f $list || -L $list || ! -r $list ]]; then
+    print-diagnostic error "QUALITY_GATE_CHANGED_FILES must name a readable NUL-separated changed-file list. Run make scan-secrets check=working-tree-changes to check manually."
+    return 1
+  fi
+  while IFS= read -r -d '' file; do
+    if [[ -z $file || $file == /* || $file == .. || $file == ../* || $file == */../* || $file == */.. ]]; then
+      print-diagnostic error "QUALITY_GATE_CHANGED_FILES contains an invalid path"
+      return 1
+    fi
+    if [[ -d $file && ! -L $file ]]; then
+      print-diagnostic error "Cannot identify changed files inside directory '$file'. Scan it separately before finishing."
+      return 1
+    fi
+    [[ -f $file && ! -L $file ]] || continue
+    if [[ ! -r $file ]]; then
+      print-diagnostic error "Cannot read changed file '$file' for secret scanning."
+      return 1
+    fi
+    [[ $file != -* ]] || file="./$file"
+    files+=("$file")
+  done < "$list"
+  if [[ -n $file ]]; then
+    print-diagnostic error "QUALITY_GATE_CHANGED_FILES must contain NUL-separated paths"
+    return 1
+  fi
+  for file in "${files[@]}"; do
+    run-check gate-file "$file" || rc=$?
+  done
+  return "$rc"
+}
+
 # Run a single secret-scanning check, natively or in Docker.
 # Arguments:
 #   $1=[check mode]
+#   $2=[file path for gate-file, optional]
 function run-check() {
 
-  local check="$1"
+  local check="$1" file="${2:-}"
   local -a args=()
   if command -v gitleaks > /dev/null 2>&1 && ! is-arg-true "${FORCE_USE_DOCKER:-true}"; then
-    get-gitleaks-args args "$check" "$PWD" || return "$?"
+    get-gitleaks-args args "$check" "$PWD" "$file" || return "$?"
     run-gitleaks-natively "${args[@]}" || return "$?"
   else
-    get-gitleaks-args args "$check" /workdir || return "$?"
+    get-gitleaks-args args "$check" /workdir "$file" || return "$?"
     run-gitleaks-in-docker /workdir "$check" "${args[@]}" || return "$?"
   fi
 
@@ -100,6 +144,7 @@ function run-check() {
 #   $1=[name of the caller's result array]
 #   $2=[check mode]
 #   $3=[project's top-level directory]
+#   $4=[file path for gate-file, optional]
 function get-gitleaks-args() {
 
   local -n result="$1"
@@ -115,6 +160,9 @@ function get-gitleaks-args() {
       # directory as plain files instead, which also picks up untracked
       # files.
       result=(detect --no-git --source "$dir" --verbose --redact)
+      ;;
+    "gate-file")
+      result=(detect --no-git --source "$4" --verbose --redact)
       ;;
     "branch")
       # Scan only the commits unique to this branch, i.e. those reachable from
@@ -180,7 +228,7 @@ function run-gitleaks-in-docker() {
   local -a scan_args=("$@") git_args=()
   local -a docker_args=(run --rm --platform "$DOCKER_PLATFORM"
     --network none --volume "$PWD:$dir:ro" --workdir "$dir")
-  if [[ "$check" != working-tree-changes ]]; then
+  if [[ "$check" != working-tree-changes && "$check" != gate-file ]]; then
     git_dir="$(git rev-parse --absolute-git-dir)" || return "$?"
     common_dir="$(git rev-parse --path-format=absolute --git-common-dir)" || return "$?"
     # Linked worktrees keep their index and shared history outside the checkout.
@@ -214,7 +262,7 @@ function run-gitleaks-in-docker() {
 
   local image
   image=$(name=ghcr.io/gitleaks/gitleaks docker-get-image-version-and-pull) || return "$?"
-  if [[ "$check" != working-tree-changes ]]; then
+  if [[ "$check" != working-tree-changes && "$check" != gate-file ]]; then
     docker "${docker_args[@]}" --entrypoint git "$image" \
       "${git_args[@]}" > /dev/null || rc=$?
     if [[ $rc -ne 0 ]]; then

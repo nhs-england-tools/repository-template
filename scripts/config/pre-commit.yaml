@@ -2,10 +2,19 @@ repos:
   - repo: local
     hooks:
       - id: scan-secrets
-        name: Scan secrets
+        name: Scan secrets in history
         entry: make scan-secrets check=whole-history
         language: system
         pass_filenames: false
+        always_run: true
+  - repo: local
+    hooks:
+      - id: scan-secrets-staged
+        name: Scan secrets in staged changes
+        entry: make scan-secrets check=staged-changes
+        language: system
+        pass_filenames: false
+        always_run: true
   - repo: local
     hooks:
       - id: check-file-format

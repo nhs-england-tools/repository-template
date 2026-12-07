@@ -23,6 +23,7 @@ readonly SESSION=session-1
 readonly SCRIPT=./scripts/quality/quality-gate.sh
 readonly LINT_CALL='--no-print-directory lint'
 readonly FORMAT_CALL='--no-print-directory format'
+readonly SECRETS_CALL='--no-print-directory scan-secrets'
 readonly TEST_CALL='--no-print-directory test-quality-gate'
 readonly FAILING_LINT='if [[ "${*: -1}" == lint ]]; then echo "lint finding on line 7"; exit 1; fi'
 readonly HISTORY_JSON_PATTERN='*.json'
@@ -96,6 +97,7 @@ function main() {
     test-quality-gate-fails-when-a-mise-shim-cannot-run-a-tool \
     test-quality-gate-skips-a-gate-whose-paths-match-no-change \
     test-quality-gate-selects-format-for-markdown-changes \
+    test-quality-gate-blocks-on-a-secret-finding \
     test-quality-gate-skips-format-for-non-markdown-changes \
     test-quality-gate-copes-with-rules-that-print-decimals \
     test-quality-gate-keeps-the-logs-of-each-session-apart \
@@ -219,7 +221,7 @@ function gate-build-repo() {
   cp -p "$TEST_REPO_ROOT/scripts/quality/quality-gate.jq" "$repo/scripts/quality/quality-gate.jq"
   # Pin the block limit so the tests do not depend on the project's setting
   while IFS= read -r line || [[ -n $line ]]; do
-    if [[ $line == '  - name: format' ]]; then
+    if [[ $line == '  - name: secrets' || $line == '  - name: format' ]]; then
       skip_format=true
       continue
     fi
@@ -1431,7 +1433,7 @@ function test-quality-gate-runs-every-gate-when-the-first-commit-is-made-during-
   # Assert
   assert-equal 0 "$TEST_STATUS" "$EXIT_STATUS_LABEL"
   assert-contains "$TEST_STDOUT" "This turn changed quality gate files (scripts/config/quality-gates.yaml). No commit held the gate list when the turn started, so the hook used the working tree. Review that change."
-  assert-equal "$FORMAT_CALL"$'\n'"$LINT_CALL"$'\n'"$TEST_CALL" "$(gate-calls)" "$MAKE_CALLS_LABEL"
+  assert-equal "$SECRETS_CALL"$'\n'"$FORMAT_CALL"$'\n'"$LINT_CALL"$'\n'"$TEST_CALL" "$(gate-calls)" "$MAKE_CALLS_LABEL"
 
   return 0
 }
@@ -2248,7 +2250,26 @@ function test-quality-gate-selects-format-for-markdown-changes() {
   # Act
   test-capture gate-send "$(gate-stop-json)"
   # Assert
-  assert-equal "$FORMAT_CALL"$'\n'"$LINT_CALL"$'\n'"$TEST_CALL" "$(gate-calls)" "make calls for a Markdown change"
+  assert-equal "$SECRETS_CALL"$'\n'"$FORMAT_CALL"$'\n'"$LINT_CALL"$'\n'"$TEST_CALL" "$(gate-calls)" "make calls for a Markdown change"
+
+  return 0
+}
+
+function test-quality-gate-blocks-on-a-secret-finding() {
+
+  # Arrange
+  gate-create-repo
+  gate-use-project-config
+  gate-make 'if [[ "${*: -1}" == scan-secrets ]]; then grep -Fzx src/a.c "$QUALITY_GATE_CHANGED_FILES" || exit 3; echo "synthetic finding"; exit 1; fi'
+  gate-start-turn
+  printf 'int changed;\n' >> src/a.c
+  # Act
+  test-capture gate-send "$(gate-stop-json)"
+  # Assert
+  assert-equal 0 "$TEST_STATUS" "$EXIT_STATUS_LABEL"
+  assert-contains "$TEST_STDOUT" "$BLOCK_DECISION" "secret finding blocks completion"
+  assert-contains "$TEST_STDOUT" "synthetic finding" "finding is reported"
+  assert-equal "$SECRETS_CALL"$'\n'"$LINT_CALL"$'\n'"$TEST_CALL" "$(gate-calls)" "$MAKE_CALLS_LABEL"
 
   return 0
 }
@@ -2263,7 +2284,7 @@ function test-quality-gate-skips-format-for-non-markdown-changes() {
   # Act
   test-capture gate-send "$(gate-stop-json)"
   # Assert
-  assert-equal "$LINT_CALL"$'\n'"$TEST_CALL" "$(gate-calls)"
+  assert-equal "$SECRETS_CALL"$'\n'"$LINT_CALL"$'\n'"$TEST_CALL" "$(gate-calls)"
 
   return 0
 }
@@ -2999,10 +3020,11 @@ function test-quality-gate-lists-the-gates() {
   # Assert
   assert-equal 0 "$TEST_STATUS" "$EXIT_STATUS_LABEL"
   assert-matches "$TEST_STDOUT" 'NAME +TARGET +MODE +TIMEOUT +PATHS +DESCRIPTION'
+  assert-matches "$TEST_STDOUT" 'secrets +scan-secrets +block +([1-9]|[1-9][0-9]|1[01][0-9]|120)s +all'
   assert-matches "$TEST_STDOUT" 'format +format +block +([1-9]|[1-9][0-9]|1[01][0-9]|120)s +\*\.md'
   assert-matches "$TEST_STDOUT" 'lint +lint +block +([1-9]|[1-9][0-9]|1[01][0-9]|120)s +all'
   assert-matches "$TEST_STDOUT" 'test +test-quality-gate +block +([1-9]|[1-9][0-9]|1[01][0-9]|120)s +all'
-  assert-equal 4 "$(wc -l <<< "$TEST_STDOUT" | tr -d ' ')" "lines of the gate list"
+  assert-equal 5 "$(wc -l <<< "$TEST_STDOUT" | tr -d ' ')" "lines of the gate list"
 
   return 0
 }

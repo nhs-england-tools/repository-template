@@ -116,8 +116,8 @@ The same Make targets run at four points, from your terminal to the pipeline:
 | Where           | When it runs                                                | What it runs                                                                                              |
 | --------------- | ----------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
 | On demand       | When you run it                                             | `make lint`, one `make lint-*` target or `make check`, with any `check=` mode                             |
-| Agent Stop hook | When a Copilot agent finishes a turn that changed files     | Default gates: format changed Markdown, `make lint` and `make test-quality-gate`                          |
-| Git pre-commit  | On every commit, once `make config` has installed the hooks | Each lint check, a history-only `make scan-secrets` and `make test`                                       |
+| Agent Stop hook | When a Copilot agent finishes a turn that changed files     | Scan changed files for secrets, format changed Markdown, `make lint` and `make test-quality-gate`         |
+| Git pre-commit  | On every commit, once `make config` has installed the hooks | Each lint check, history and staged secret scans, and `make test`                                         |
 | CI/CD pipeline  | On pull requests, the merge queue and pushes to `main`      | Each lint check and the secret scan in the commit stage, then `make typecheck test-all` in the test stage |
 
 Execution points reuse Make targets but run different aggregates and scopes.

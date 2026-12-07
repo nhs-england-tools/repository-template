@@ -295,12 +295,13 @@ settings.
 ## Secrets 🔐
 
 [scan-secrets.sh](../../../scripts/quality/scan-secrets.sh) runs Gitleaks with
-redacted output. The pre-commit hook and the commit-stage CI job use
-`check=whole-history`, which scans every commit on every ref but not uncommitted
-files. `check=all` scans staged changes, working-tree files including untracked
-ones, and the commits on the current branch. See [Scan secrets](Scan_secrets.md)
-for the modes, configuration, ignore fingerprints and how to remove a leaked
-secret.
+redacted output. The pre-commit hooks scan history and staged changes. The
+commit-stage CI job uses `check=whole-history`, which scans every commit on
+every ref but not uncommitted files. The Copilot Stop gate scans files changed
+during the turn. `check=all` scans staged changes, working-tree files including
+untracked ones, and the commits on the current branch. See
+[Scan secrets](Scan_secrets.md) for the modes, configuration, ignore
+fingerprints and how to remove a leaked secret.
 
 Do not put credentials in source, workflow definitions, build arguments,
 command-line flags or logs. Give a secret only to the step that needs it. The

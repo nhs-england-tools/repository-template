@@ -15,8 +15,8 @@ make scan-secrets
 ```
 
 The default `check=whole-history` scans committed history, not uncommitted
-files. CI and the pre-commit hook use this mode. A passing hook does not mean
-newly staged content was scanned.
+files. CI uses this mode. The pre-commit hooks scan both history and staged
+changes.
 
 Check staged changes, working-tree files and branch commits together:
 
@@ -34,7 +34,10 @@ make scan-secrets check=staged-changes
 
 The scanner uses Docker by default and supports linked Git worktrees. Unreadable
 history or staged diffs fail the scan rather than reporting success. See
-[`scan-secrets.sh`](../../../scripts/quality/scan-secrets.sh) for all modes.
+[`scan-secrets.sh`](../../../scripts/quality/scan-secrets.sh) for all modes. The
+Copilot Stop gate scans existing files changed during the turn, including
+untracked files. It fails if the changed-file list is unavailable. Run
+`make scan-secrets check=working-tree-changes` for a manual working-tree scan.
 
 ## Configure the scanner 🔧
 
