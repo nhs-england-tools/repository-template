@@ -1,3 +1,6 @@
+# Hooks set 'verbose: true' so pre-commit reports how long each one took. This
+# also prints their short output when they pass. 'test' leaves it unset to keep
+# its long report out of every commit.
 repos:
   - repo: local
     hooks:
@@ -7,6 +10,7 @@ repos:
         language: system
         pass_filenames: false
         always_run: true
+        verbose: true
   - repo: local
     hooks:
       - id: scan-secrets-staged
@@ -15,46 +19,52 @@ repos:
         language: system
         pass_filenames: false
         always_run: true
+        verbose: true
   - repo: local
     hooks:
       - id: check-file-format
         name: Check file format
-        entry: make lint-file-format check=all
+        entry: make lint-file-format check=staged-changes
         language: system
         pass_filenames: false
+        verbose: true
   - repo: local
     hooks:
       - id: check-markdown-format
         name: Check Markdown format
-        entry: make lint-markdown-format check=all
+        entry: make lint-markdown-format check=staged-changes
         language: system
         pass_filenames: false
+        verbose: true
   - repo: local
     hooks:
       - id: check-markdown-links
         name: Check Markdown links
-        entry: make lint-markdown-links check=all
+        entry: make lint-markdown-links check=staged-changes
         language: system
         pass_filenames: false
+        verbose: true
   - repo: local
     hooks:
       - id: check-shell-lint
         name: Check shell scripts
-        entry: make lint-shell check=all
+        entry: make lint-shell check=staged-changes
         language: system
         pass_filenames: false
+        verbose: true
   - repo: local
     hooks:
       - id: check-pipeline-contract
         name: Check pipeline contract
-        entry: make lint-pipeline-contract check=all
+        entry: make lint-pipeline-contract check=staged-changes
         language: system
         pass_filenames: false
+        verbose: true
   - repo: local
     hooks:
       - id: check-security-readiness
         name: Check security readiness
-        entry: make lint-security-readiness check=all
+        entry: make lint-security-readiness check=staged-changes
         language: system
         pass_filenames: false
         always_run: true

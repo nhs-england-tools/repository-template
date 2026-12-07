@@ -29,7 +29,9 @@ set -euo pipefail
 #
 # Notes:
 #   1) Check modes select existing Markdown files known to Git, as described in
-#      './scripts/quality/git-files.lib.sh'. Untracked files are never checked.
+#      './scripts/quality/git-files.lib.sh'. With QUALITY_GATE_ACTIVE=1, the
+#      quality gate's changed-file list replaces check and can include
+#      untracked files.
 #   2) Enable markdownlint in your IDE. For Visual Studio Code, the
 #      'davidanson.vscode-markdownlint' extension is listed in
 #      './.vscode/extensions.json'.
@@ -51,7 +53,7 @@ function main() {
   cd "$(git rev-parse --show-toplevel)"
 
   local -a files=()
-  quality-collect-git-files files "${check:-working-tree-changes}" '*.md' || return "$?"
+  quality-collect-git-files files "$(quality-check-mode "${check:-working-tree-changes}")" '*.md' || return "$?"
 
   if [[ ${#files[@]} -gt 0 ]]; then
     if command -v markdownlint > /dev/null 2>&1 && ! is-arg-true "${FORCE_USE_DOCKER:-true}"; then

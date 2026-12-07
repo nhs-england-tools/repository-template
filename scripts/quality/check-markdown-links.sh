@@ -28,7 +28,9 @@ set -euo pipefail
 #
 # Notes:
 #   1) Check modes select existing Markdown files known to Git, as described in
-#      './scripts/quality/git-files.lib.sh'. Untracked files are never checked.
+#      './scripts/quality/git-files.lib.sh'. With QUALITY_GATE_ACTIVE=1, the
+#      quality gate's changed-file list replaces check and can include
+#      untracked files.
 #   2) The lychee configuration is in './scripts/config/lychee.toml'. For more
 #      information, see https://github.com/lycheeverse/lychee
 
@@ -45,7 +47,7 @@ function main() {
   cd "$(git rev-parse --show-toplevel)"
 
   local -a files=()
-  quality-collect-git-files files "${check:-working-tree-changes}" '*.md' || return "$?"
+  quality-collect-git-files files "$(quality-check-mode "${check:-working-tree-changes}")" '*.md' || return "$?"
 
   if [[ ${#files[@]} -gt 0 ]]; then
     if command -v lychee > /dev/null 2>&1 && ! is-arg-true "${FORCE_USE_DOCKER:-true}"; then

@@ -33,7 +33,9 @@ set -euo pipefail
 #
 # Notes:
 #   1) Check modes select existing shell scripts known to Git, as described in
-#      './scripts/quality/git-files.lib.sh'. Untracked files are never linted.
+#      './scripts/quality/git-files.lib.sh'. With QUALITY_GATE_ACTIVE=1, the
+#      quality gate's changed-file list replaces check and can include
+#      untracked files.
 #   2) Scoped modes also lint the scripts that name a changed, deleted or
 #      renamed script, directly or not, and the scripts those name. ShellCheck
 #      then sees the same source context as in 'all' mode. A script names
@@ -72,7 +74,8 @@ function main() {
 
   cd "$(git rev-parse --show-toplevel)"
 
-  local check_mode=${check:-all}
+  local check_mode
+  check_mode="$(quality-check-mode "${check:-all}")"
   local rc=0
   local -a files=() graph_files=() make_files=() changed=() deleted=()
   local -a comment_paths=()
@@ -87,6 +90,8 @@ function main() {
     comment_paths=("${changed[@]}" "${make_files[@]}")
   else
     collect-changed-paths changed make_files deleted settings_changed ignore_list_changed "$check_mode" || return "$?"
+    add-untracked-scripts graph_files "${changed[@]}" || return "$?"
+    tracked_count=${#graph_files[@]}
     comment_paths=("${changed[@]}" "${make_files[@]}")
     if [[ "$ignore_list_changed" == true ]]; then
       # A shorter ignore list can bring any script back into the check
@@ -115,6 +120,29 @@ function main() {
   check-comment-length "${comment_paths[@]}" || [[ $rc -ne 0 ]] || rc=1
 
   return "$rc"
+}
+
+# Add the changed scripts that Git does not track to the graph's readable
+# scripts, so ShellCheck lints them. The quality gate can list new untracked
+# scripts. Git's own modes never do.
+# Arguments:
+#   $1=[name reference of the graph's tracked scripts]
+#   $@=[changed scripts]
+function add-untracked-scripts() {
+
+  # shellcheck disable=SC2178
+  local -n graph_scripts="$1" || return "$?"
+  shift
+  local path
+  local -A known=()
+  for path in "${graph_scripts[@]}"; do
+    known["$path"]=1
+  done
+  for path in "$@"; do
+    [[ -n ${known["$path"]:-} ]] || graph_scripts+=("$path")
+  done
+
+  return 0
 }
 
 # Collect the changed shell scripts and Make files of a scoped check mode, the

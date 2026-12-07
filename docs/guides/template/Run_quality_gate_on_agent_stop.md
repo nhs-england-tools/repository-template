@@ -54,15 +54,20 @@ that its sandbox lacks.
   do not change the parent's baseline.
 - **Agent stops.** The hook compares the tree with the baseline. It skips the
   gates when nothing changed in the turn, so a question never costs a run. It
-  runs only the gates whose `paths` match the changed files. A change inside a
-  nested repository, such as a submodule, counts. When it cannot read the tree,
-  compare it or find the turn's baseline, it runs every enabled gate and records
-  why. So a gate can run even when the agent changed nothing.
+  runs only the gates whose `paths` match the changed files and whose
+  `exclude_paths` leave at least one of them. A change inside a nested
+  repository, such as a submodule, counts. When it cannot read the tree, compare
+  it or find the turn's baseline, it runs every enabled gate and records why. So
+  a gate can run even when the agent changed nothing. The gates then receive the
+  uncommitted, untracked and unpushed files. Unpushed files are those changed
+  since the merge base with the upstream branch, or else `origin/HEAD`. If Git
+  reports an error while listing them, the gates receive every tracked file.
 - **On demand.** `make quality-gate` selects gates using current changes
   relative to `HEAD`, including untracked files Git does not ignore.
   `make quality-gate scope=all` selects every enabled gate regardless of path
-  filters. It does not make every target process every file. Formatting still
-  uses the changed-file list.
+  filters. It does not make every target process every file. Secrets, formatting
+  and lint still use the changed-file list. Run `make lint` and
+  `make scan-secrets check=all` to check every file.
 
 Both manual modes collect changed paths. If collection fails, resolve the Git
 error and retry. Alternatively, run the underlying target directly and report
@@ -70,21 +75,41 @@ the narrower verification. `scope=all` does not bypass collection.
 
 The default gates are `secrets`, `format`, `lint` and `test`. The `secrets` gate
 scans existing files changed during the turn, including untracked files. It
-skips deleted files and does not follow symbolic links. If the changed-file list
-is missing, unreadable or invalid, it fails without scanning. Run
-`make scan-secrets check=working-tree-changes` for a manual working-tree scan.
-Changes inside a nested repository are reported as a directory, so the gate
-fails and asks for a separate scan instead of claiming those files were checked.
+skips deleted files and paths that pass through a symbolic link. It copies the
+files to a private folder under the repository's `quality-gate` state folder,
+scans them in one Gitleaks run and removes the copy, even when the gate times
+out. If the changed-file list is missing, unreadable or invalid, it fails
+without scanning. Run `make scan-secrets check=working-tree-changes` for a
+manual working-tree scan. Changes inside a nested repository are reported as a
+directory, so the gate fails and asks for a separate scan instead of claiming
+those files were checked.
 
 The `format` gate runs `make format` only for existing Markdown files changed
 during the current turn. It reads the exact NUL-separated changed-file list
 supplied by the Stop hook and applies the repository's existing Prettier ignore
-rules. If that list is missing, unreadable or invalid, the gate fails closed
-instead of formatting the whole repository.
+rules. It skips deleted files and paths that pass through a symbolic link, so
+Prettier never rewrites a file outside the repository. If that list is missing,
+unreadable or invalid, the gate fails closed instead of formatting the whole
+repository. It also fails on a path outside the repository, a changed directory
+with a Markdown name or an unreadable Markdown file.
+
+The `lint` gate runs `make lint`, and every check in it reads the same list
+instead of its `check` mode. So it checks only the turn's changed files,
+including untracked ones. Some checks add context. Shell lint also lints the
+scripts that name a changed or deleted script. A change to a check's rules or
+settings makes that check cover every file it applies to. Security readiness
+always checks the repository baseline. A project check added to `make lint` gets
+the same behaviour by choosing its mode with `quality-check-mode` from
+[`git-files.lib.sh`](../../../scripts/quality/git-files.lib.sh), which every
+gate uses to read the list.
+
+The `test` gate runs the fast tests unless the turn changed only Markdown files
+or files under `docs/`.
 
 The gate does not run on commit. The Git pre-commit hooks in
-[`pre-commit.yaml`](../../../scripts/config/pre-commit.yaml) do that, including
-`make test`, so an agent that commits runs the tests at both points.
+[`pre-commit.yaml`](../../../scripts/config/pre-commit.yaml) do that. Their lint
+checks cover the staged files, and they include `make test`, so an agent that
+commits runs the tests at both points.
 
 The hook reads the gate list and its rules from the commit at the start of the
 turn. A change to them, or a commit made during the turn, applies from the next
@@ -122,6 +147,13 @@ In `paths`, `**/` matches any number of directories, `*` and `**` match any
 characters including `/`, and `?` matches one character. Every other character
 stands for itself, so `docs/**/*.md` matches `docs/README.md` and
 `docs/guides/a.md`.
+
+`exclude_paths` uses the same patterns. A changed file that matches one never
+makes the gate run, so a turn that changes only such files skips the gate. The
+`test` gate excludes `*.md` and `docs/**`, as no fast test reads documentation.
+A project whose tests do can override it in a drop-in file with
+`{name: test, exclude_paths: []}`. Exclusions apply only when the hook knows the
+turn's changes. A fallback run and `make quality-gate scope=all` ignore them.
 
 A gate can read the changed paths from the NUL-separated file named by
 `QUALITY_GATE_CHANGED_FILES`.

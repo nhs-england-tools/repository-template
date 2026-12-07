@@ -55,6 +55,7 @@ function main() {
     test-pipeline-contract-ignores-other-workflows \
     test-pipeline-contract-rejects-unparseable-file \
     test-pipeline-contract-scoped-mode-checks-only-changed-files \
+    test-pipeline-contract-gate-checks-only-listed-files \
     test-pipeline-contract-scoped-mode-checks-every-file-when-the-rules-change \
     test-pipeline-contract-checks-repository-workflows
 
@@ -325,6 +326,28 @@ function test-pipeline-contract-scoped-mode-checks-only-changed-files() {
   # Assert
   assert-equal 0 "$TEST_STATUS" "working-tree-changes $EXIT_STATUS_LABEL: $TEST_STDERR"
   assert-equal "" "$TEST_STDERR" "only the unstaged notifying workflow"
+
+  return 0
+}
+
+function test-pipeline-contract-gate-checks-only-listed-files() {
+
+  # Arrange
+  pipeline-contract-write-fixture cicd-1-existing.yaml "$SILENT_WORKFLOW"
+  pipeline-contract-write-fixture cicd-2-test.yaml "$NOTIFYING_WORKFLOW"
+  pipeline-contract-create-repo
+  printf '%s\0' .github/workflows/cicd-2-test.yaml > "$TEST_TMP/changed"
+  # Act
+  pipeline-contract-run-check check=all QUALITY_GATE_ACTIVE=1 QUALITY_GATE_CHANGED_FILES="$TEST_TMP/changed"
+  # Assert
+  assert-equal 0 "$TEST_STATUS" "listed workflow $EXIT_STATUS_LABEL: $TEST_STDERR"
+  # Arrange
+  printf '%s\0' scripts/quality/check-pipeline-contract.jq > "$TEST_TMP/changed"
+  # Act
+  pipeline-contract-run-check check=all QUALITY_GATE_ACTIVE=1 QUALITY_GATE_CHANGED_FILES="$TEST_TMP/changed"
+  # Assert
+  assert-equal 1 "$TEST_STATUS" "listed rules $EXIT_STATUS_LABEL"
+  assert-equal "ERROR: .github/workflows/cicd-1-existing.yaml: $NOTIFY_ERROR" "$TEST_STDERR" "every workflow when the rules are listed"
 
   return 0
 }

@@ -39,6 +39,7 @@ function main() {
     test-check-file-format-all-checks-every-tracked-file \
     test-check-file-format-preserves-unusual-paths-in-native-and-docker \
     test-check-file-format-working-tree-changes-checks-modified-files-only \
+    test-check-file-format-gate-checks-only-listed-files \
     test-check-file-format-staged-changes-checks-staged-files-only \
     test-check-file-format-staged-rename-checks-new-path-once \
     test-check-file-format-branch-checks-changes-since-branch \
@@ -128,6 +129,26 @@ function test-check-file-format-working-tree-changes-checks-modified-files-only(
   # Assert
   assert-equal 0 "$TEST_STATUS" "$EXIT_STATUS_LABEL"
   assert-contains "$(test-stub-calls "$EC") " "$A_TXT_ARGUMENT"
+  assert-not-contains "$(test-stub-calls "$EC")" "b.txt"
+
+  return 0
+}
+
+function test-check-file-format-gate-checks-only-listed-files() {
+
+  # Arrange
+  quality-create-fixture-repo a.txt b.txt
+  test-isolate-path
+  test-stub "$EC"
+  cd "$TEST_TMP/repo"
+  printf 'new\n' > new.txt
+  printf '%s\0' a.txt new.txt > "$TEST_TMP/changed"
+  # Act
+  test-capture env check=all QUALITY_GATE_ACTIVE=1 QUALITY_GATE_CHANGED_FILES="$TEST_TMP/changed" ./scripts/quality/check-file-format.sh
+  # Assert
+  assert-equal 0 "$TEST_STATUS" "$EXIT_STATUS_LABEL"
+  assert-contains "$(test-stub-calls "$EC") " "$A_TXT_ARGUMENT"
+  assert-contains "$(test-stub-calls "$EC") " " new.txt "
   assert-not-contains "$(test-stub-calls "$EC")" "b.txt"
 
   return 0

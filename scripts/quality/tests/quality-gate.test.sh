@@ -95,6 +95,8 @@ function main() {
     test-quality-gate-rejects-invalid-gate-configuration \
     test-quality-gate-accepts-whole-numbers-written-as-decimals \
     test-quality-gate-fails-when-a-mise-shim-cannot-run-a-tool \
+    test-quality-gate-skips-a-gate-when-every-change-is-excluded \
+    test-quality-gate-runs-a-gate-when-a-change-is-not-excluded \
     test-quality-gate-skips-a-gate-whose-paths-match-no-change \
     test-quality-gate-selects-format-for-markdown-changes \
     test-quality-gate-blocks-on-a-secret-finding \
@@ -160,6 +162,9 @@ function main() {
     test-quality-gate-uses-the-start-commit-when-the-tree-could-not-be-read-at-the-start \
     test-quality-gate-reads-an-empty-baseline-as-unreadable \
     test-quality-gate-names-the-gate-list-it-used-without-a-baseline \
+    test-quality-gate-fallback-includes-unpushed-commits \
+    test-quality-gate-fallback-notes-when-commits-are-not-bounded \
+    test-quality-gate-fallback-checks-every-tracked-file-after-a-git-error \
     test-quality-gate-warns-about-an-invalid-committed-configuration \
     test-quality-gate-rejects-drop-in-names-that-are-not-plain-ascii \
     test-quality-gate-names-the-missing-tool \
@@ -230,6 +235,8 @@ function gate-build-repo() {
       skip_format=false
     fi
     [[ $line != max_blocks:* ]] || line='max_blocks: 1'
+    # Tests that need exclusions set them, so a README change runs every gate
+    [[ $line != '    exclude_paths:'* ]] || continue
     printf '%s\n' "$line"
   done < "$TEST_REPO_ROOT/scripts/config/quality-gates.yaml" > "$repo/scripts/config/quality-gates.yaml"
   printf 'one\n' > "$repo/README.md"
@@ -2217,6 +2224,40 @@ function test-quality-gate-reports-unreadable-configuration() {
   return 0
 }
 
+function test-quality-gate-skips-a-gate-when-every-change-is-excluded() {
+
+  # Arrange
+  gate-create-repo
+  gate-commit-file scripts/config/quality-gates.d/docs.yaml $'version: 1\ngates:\n  - name: test\n    exclude_paths: ["*.md", "docs/**"]'
+  gate-start-turn
+  printf 'two\n' >> README.md
+  mkdir -p docs
+  printf 'diagram\n' > docs/a.svg
+  # Act
+  test-capture gate-send "$(gate-stop-json)"
+  # Assert
+  assert-equal "$LINT_CALL" "$(gate-calls)" "make calls for a docs-only change"
+  assert-equal skipped "$(jq -r '.gates[] | select(.name == "test") | .state' .git/quality-gate/last-run.json)" "the excluded gate"
+
+  return 0
+}
+
+function test-quality-gate-runs-a-gate-when-a-change-is-not-excluded() {
+
+  # Arrange
+  gate-create-repo
+  gate-commit-file scripts/config/quality-gates.d/docs.yaml $'version: 1\ngates:\n  - name: test\n    exclude_paths: ["*.md", "docs/**"]'
+  gate-start-turn
+  printf 'two\n' >> README.md
+  printf 'int b;\n' >> src/a.c
+  # Act
+  test-capture gate-send "$(gate-stop-json)"
+  # Assert
+  assert-equal "$LINT_CALL"$'\n'"$TEST_CALL" "$(gate-calls)" "make calls for a docs and source change"
+
+  return 0
+}
+
 function test-quality-gate-skips-a-gate-whose-paths-match-no-change() {
 
   # Arrange
@@ -2250,7 +2291,7 @@ function test-quality-gate-selects-format-for-markdown-changes() {
   # Act
   test-capture gate-send "$(gate-stop-json)"
   # Assert
-  assert-equal "$SECRETS_CALL"$'\n'"$FORMAT_CALL"$'\n'"$LINT_CALL"$'\n'"$TEST_CALL" "$(gate-calls)" "make calls for a Markdown change"
+  assert-equal "$SECRETS_CALL"$'\n'"$FORMAT_CALL"$'\n'"$LINT_CALL" "$(gate-calls)" "make calls for a Markdown change, without tests"
 
   return 0
 }
@@ -2408,8 +2449,62 @@ function test-quality-gate-names-the-gate-list-it-used-without-a-baseline() {
   assert-contains "$TEST_STDOUT" 'The baseline file is absent at Stop.'
   assert-contains "$TEST_STDOUT" "The hook could not tell where the turn started, so it used the gate list from commit $(git rev-parse --short=7 HEAD)."
   gate-assert-selection-provenance valid missing-baseline all
+  assert-contains "$TEST_STDOUT" "check every file with 'make lint' and 'make scan-secrets check=all'"
+  assert-equal "" "$(tr '\0' '\n' < "$TEST_TMP/changed.nul")" 'fallback checks only uncommitted, untracked and unpushed files, none here'
+
+  return 0
+}
+
+function test-quality-gate-fallback-includes-unpushed-commits() {
+
+  # Arrange
+  gate-create-repo
+  gate-commit-file scripts/config/quality-gates.d/off.yaml $'version: 1\ngates:\n  - {name: test, enabled: false}'
+  git branch -q base
+  git config branch.main.remote .
+  git config branch.main.merge refs/heads/base
+  gate-commit-file docs/c.md 'committed'
+  printf 'untracked\n' > u.md
+  printf 'changed\n' >> README.md
+  gate-make 'cp "$QUALITY_GATE_CHANGED_FILES" "$TEST_TMP/changed.nul"'
+  # Act
+  test-capture gate-send "$(gate-stop-json)"
+  # Assert
+  assert-equal $'README.md\ndocs/c.md\nu.md' "$(tr '\0' '\n' < "$TEST_TMP/changed.nul")" 'uncommitted, untracked and unpushed files'
+  assert-contains "$TEST_STDOUT" 'compared with @{upstream}'
+
+  return 0
+}
+
+function test-quality-gate-fallback-notes-when-commits-are-not-bounded() {
+
+  # Arrange
+  gate-create-repo
+  gate-make 'cp "$QUALITY_GATE_CHANGED_FILES" "$TEST_TMP/changed.nul"'
+  printf 'changed\n' >> README.md
+  # Act
+  test-capture gate-send "$(gate-stop-json)"
+  # Assert
+  assert-equal 'README.md' "$(tr '\0' '\n' < "$TEST_TMP/changed.nul")" 'uncommitted files only'
+  assert-contains "$TEST_STDOUT" 'committed changes were not included'
+
+  return 0
+}
+
+function test-quality-gate-fallback-checks-every-tracked-file-after-a-git-error() {
+
+  # Arrange
+  gate-create-repo
+  gate-make 'cp "$QUALITY_GATE_CHANGED_FILES" "$TEST_TMP/changed.nul"'
+  mkdir locked
+  printf 'x\n' > locked/x
+  chmod 000 locked
+  # Act
+  test-capture gate-send "$(gate-stop-json)"
+  chmod 755 locked
+  # Assert
   test-capture cmp <(git ls-files -z --cached) "$TEST_TMP/changed.nul"
-  assert-equal 0 "$TEST_STATUS" 'fallback checks every tracked file'
+  assert-equal 0 "$TEST_STATUS" 'every tracked file after a Git error'
 
   return 0
 }
@@ -2517,6 +2612,7 @@ function test-quality-gate-rejects-invalid-gate-configuration() {
   gate-assert-invalid 'version: 1\ngates:\n  - {name: a, target: lint, mode: maybe}\n' "mode must be block or warn"
   gate-assert-invalid 'version: 1\ngates:\n  - {name: "Bad Name", target: lint}\n' "gate name must match"
   gate-assert-invalid 'version: 1\ngates:\n  - {name: a, target: lint, paths: [""]}\n' "paths must be a list of non-empty globs"
+  gate-assert-invalid 'version: 1\ngates:\n  - {name: a, target: lint, exclude_paths: [""]}\n' "exclude_paths must be a list of non-empty globs"
   gate-assert-invalid 'version: 1\ngates:\n  - {name: a, target: lint, description: {owner: me}}\n' "description must be text"
   gate-assert-invalid 'version: 1\nmax_blocks: 1.5\n' "max_blocks must be a whole number from 1 to 5"
   gate-assert-invalid 'version: 2\n' "version must be 1"
@@ -3027,7 +3123,7 @@ function test-quality-gate-lists-the-gates() {
   assert-matches "$TEST_STDOUT" 'secrets +scan-secrets +block +([1-9]|[1-9][0-9]|1[01][0-9]|120)s +all'
   assert-matches "$TEST_STDOUT" 'format +format +block +([1-9]|[1-9][0-9]|1[01][0-9]|120)s +\*\.md'
   assert-matches "$TEST_STDOUT" 'lint +lint +block +([1-9]|[1-9][0-9]|1[01][0-9]|120)s +all'
-  assert-matches "$TEST_STDOUT" 'test +test-quality-gate +block +([1-9]|[1-9][0-9]|1[01][0-9]|120)s +all'
+  assert-matches "$TEST_STDOUT" 'test +test-quality-gate +block +([1-9]|[1-9][0-9]|1[01][0-9]|120)s +all except \*\.md docs/\*\*'
   assert-equal 5 "$(wc -l <<< "$TEST_STDOUT" | tr -d ' ')" "lines of the gate list"
 
   return 0

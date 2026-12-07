@@ -27,7 +27,7 @@ function main() {
 
   cd "$(git rev-parse --show-toplevel)"
 
-  QUALITY_FIXTURE_PATHS=(scripts/quality/scan-secrets.sh scripts/quality/git-base.lib.sh scripts/cicd/github-actions.lib.sh scripts/docker/docker.lib.sh scripts/docker/docker.lib.mk scripts/config/gitleaks.toml scripts/config/.gitleaksignore)
+  QUALITY_FIXTURE_PATHS=(scripts/quality/scan-secrets.sh scripts/quality/git-files.lib.sh scripts/quality/git-base.lib.sh scripts/cicd/github-actions.lib.sh scripts/docker/docker.lib.sh scripts/docker/docker.lib.mk scripts/config/gitleaks.toml scripts/config/.gitleaksignore)
   QUALITY_FIXTURE_FORMAT='%s\n'
 
   # The caller's options must not reach the script under test
@@ -42,6 +42,10 @@ function main() {
   test-run-suite \
     test-scan-secrets-defaults-to-whole-history \
     test-scan-secrets-gate-scans-only-selected-existing-files \
+    test-scan-secrets-gate-runs-the-binary-mise-resolves \
+    test-scan-secrets-gate-copies-into-the-state-folder \
+    test-scan-secrets-gate-copies-are-safe-from-state-pruning \
+    test-scan-secrets-gate-removes-the-copy-when-stopped \
     test-scan-secrets-gate-rejects-invalid-file-lists \
     test-scan-secrets-gate-rejects-changed-directories \
     test-scan-secrets-gate-rejects-unreadable-files \
@@ -82,7 +86,8 @@ function test-scan-secrets-gate-scans-only-selected-existing-files() {
   # Arrange
   quality-create-fixture-repo a.txt untouched.txt
   test-isolate-path
-  test-stub gitleaks 'if [[ " $* " == *" new.txt "* ]]; then exit 1; fi'
+  # shellcheck disable=SC2016
+  test-stub gitleaks 'printf "%s\n" * > "$STUB_DIR/scanned"; if [[ -e new.txt ]]; then exit 1; fi'
   cd "$TEST_TMP/repo"
   printf 'new\n' > new.txt
   printf 'a.txt\0new.txt\0deleted.txt\0' > "$TEST_TMP/changed"
@@ -90,10 +95,106 @@ function test-scan-secrets-gate-scans-only-selected-existing-files() {
   test-capture env QUALITY_GATE_ACTIVE=1 QUALITY_GATE_CHANGED_FILES="$TEST_TMP/changed" ./scripts/quality/scan-secrets.sh
   # Assert
   assert-equal 1 "$TEST_STATUS" "finding fails the gate"
-  assert-contains "$(test-stub-calls gitleaks)" "a.txt"
-  assert-contains "$(test-stub-calls gitleaks)" "new.txt"
-  assert-not-contains "$(test-stub-calls gitleaks)" "untouched.txt"
-  assert-not-contains "$(test-stub-calls gitleaks)" "deleted.txt"
+  assert-not-contains "$(test-stub-calls gitleaks)" $'\n' "one run for all files"
+  assert-contains "$(< "$STUB_DIR/scanned")" "a.txt"
+  assert-contains "$(< "$STUB_DIR/scanned")" "new.txt"
+  assert-not-contains "$(< "$STUB_DIR/scanned")" "untouched.txt"
+  assert-not-contains "$(< "$STUB_DIR/scanned")" "deleted.txt"
+
+  return 0
+}
+
+function test-scan-secrets-gate-runs-the-binary-mise-resolves() {
+
+  # Arrange
+  quality-create-fixture-repo a.txt
+  test-isolate-path
+  # A mise shim fails outside the directory that pins its version
+  test-stub gitleaks 'exit 126'
+  # shellcheck disable=SC2016
+  test-stub mise 'if [[ "$*" == "which gitleaks" ]]; then printf "%s\n" "$STUB_DIR/resolved-gitleaks"; else exit 1; fi'
+  test-stub resolved-gitleaks
+  cd "$TEST_TMP/repo"
+  printf '%s\0' a.txt > "$TEST_TMP/changed"
+  # Act
+  test-capture env QUALITY_GATE_ACTIVE=1 QUALITY_GATE_CHANGED_FILES="$TEST_TMP/changed" ./scripts/quality/scan-secrets.sh
+  # Assert
+  assert-equal 0 "$TEST_STATUS" "$EXIT_STATUS_LABEL: $TEST_STDERR"
+  assert-equal "" "$(test-stub-calls gitleaks)" "the shim is not run"
+  assert-contains "$(test-stub-calls resolved-gitleaks)" "detect --no-git --source ."
+
+  return 0
+}
+
+function test-scan-secrets-gate-copies-into-the-state-folder() {
+
+  # Arrange
+  quality-create-fixture-repo a.txt
+  test-isolate-path
+  # shellcheck disable=SC2016
+  test-stub gitleaks 'printf "%s\n" "$PWD" > "$STUB_DIR/pwd"'
+  test-stub docker
+  cd "$TEST_TMP/repo"
+  printf '%s\0' a.txt > "$TEST_TMP/changed"
+  # Act
+  test-capture env QUALITY_GATE_ACTIVE=1 QUALITY_GATE_CHANGED_FILES="$TEST_TMP/changed" ./scripts/quality/scan-secrets.sh
+  local native_status="$TEST_STATUS"
+  test-capture env FORCE_USE_DOCKER=true QUALITY_GATE_ACTIVE=1 QUALITY_GATE_CHANGED_FILES="$TEST_TMP/changed" ./scripts/quality/scan-secrets.sh
+  # Assert
+  assert-equal 0 "$native_status" "native $EXIT_STATUS_LABEL"
+  assert-contains "$(< "$STUB_DIR/pwd")" "/.git/quality-gate/scan." "native scan folder"
+  assert-equal 0 "$TEST_STATUS" "Docker $EXIT_STATUS_LABEL"
+  assert-contains "$(test-stub-calls docker)" "/.git/quality-gate/scan."
+  assert-contains "$(test-stub-calls docker)" ":/scan:ro --workdir /scan "
+  assert-equal "" "$(compgen -G "$TEST_TMP/repo/.git/quality-gate/scan.*" || true)" "copies removed"
+
+  return 0
+}
+
+function test-scan-secrets-gate-copies-are-safe-from-state-pruning() {
+
+  # Arrange
+  quality-create-fixture-repo a.txt
+  test-isolate-path find
+  # shellcheck disable=SC2016
+  test-stub gitleaks 'find . -type f -mtime +7 > "$STUB_DIR/old"'
+  cd "$TEST_TMP/repo"
+  touch -t 202001010000 a.txt
+  printf '%s\0' a.txt > "$TEST_TMP/changed"
+  # Act
+  test-capture env QUALITY_GATE_ACTIVE=1 QUALITY_GATE_CHANGED_FILES="$TEST_TMP/changed" ./scripts/quality/scan-secrets.sh
+  # Assert
+  assert-equal 0 "$TEST_STATUS" "$EXIT_STATUS_LABEL"
+  assert-equal "" "$(< "$STUB_DIR/old")" "copies older than the state retention"
+
+  return 0
+}
+
+function test-scan-secrets-gate-removes-the-copy-when-stopped() {
+
+  # Arrange
+  local pid status=0 tries=0
+  quality-create-fixture-repo a.txt
+  test-isolate-path sleep
+  # shellcheck disable=SC2016
+  test-stub gitleaks 'printf "%s" "$PWD" > "$STUB_DIR/started"; sleep 10'
+  cd "$TEST_TMP/repo"
+  printf '%s\0' a.txt > "$TEST_TMP/changed"
+  # Act, stopping the process group as the quality gate's time limit does
+  set -m
+  env QUALITY_GATE_ACTIVE=1 QUALITY_GATE_CHANGED_FILES="$TEST_TMP/changed" ./scripts/quality/scan-secrets.sh > /dev/null 2>&1 &
+  pid=$!
+  set +m
+  while [[ ! -s $STUB_DIR/started && $tries -lt 600 ]]; do
+    sleep 0.05
+    tries=$((tries + 1))
+  done
+  kill -TERM -- "-$pid"
+  wait "$pid" || status=$?
+  # Assert
+  assert-equal 143 "$status" "$EXIT_STATUS_LABEL"
+  assert-contains "$(< "$STUB_DIR/started")" "/" "the scan started"
+  assert-equal false "$([[ -e $(< "$STUB_DIR/started") ]] && echo true || echo false)" "copies removed"
 
   return 0
 }

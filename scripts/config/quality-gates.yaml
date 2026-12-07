@@ -18,6 +18,10 @@
 #                any characters including '/', '?' is one character, and every
 #                other character stands for itself. When set, the gate runs only
 #                if a changed file matches. Default is every turn
+#   exclude_paths
+#                Patterns in the same form. A changed file that matches one
+#                never makes the gate run, so a turn that changes only such
+#                files skips it. Default is none
 #   mode         'block' makes the agent continue until it passes, 'warn' only
 #                reports. Default is 'block'
 #   timeout      Seconds the gate may run, default is 120
@@ -59,7 +63,8 @@ gates:
     timeout: 30
   - name: test
     target: test-quality-gate
-    description: Run fast tests
+    exclude_paths: ["*.md", "docs/**"]
+    description: Run fast tests unless only documentation changed
     timeout: 60
 
 # Examples for scripts/config/quality-gates.d/architecture.yaml

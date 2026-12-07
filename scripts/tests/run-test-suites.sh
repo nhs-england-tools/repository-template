@@ -315,10 +315,11 @@ function run-test-suites() {
   trap "rm -rf '$logs'" EXIT
 
   for suite in "${paths[@]}"; do
-    # 'env' keeps the runner's own variables out of the suite and reports a
-    # suite that cannot run as 126
+    # 'env' keeps the runner's own variables and the quality gate's mode out of
+    # the suite and reports a suite that cannot run as 126
     env -u dir -u suites -u TEST_OWNER -u TEST_TIER \
-      -u QUALITY_GATE_RESULT_FILE "$suite" > "$logs/$i.log" 2>&1 < /dev/null &
+      -u QUALITY_GATE_RESULT_FILE -u QUALITY_GATE_ACTIVE \
+      -u QUALITY_GATE_CHANGED_FILES "$suite" > "$logs/$i.log" 2>&1 < /dev/null &
     pids+=("$!")
     i=$((i + 1))
   done

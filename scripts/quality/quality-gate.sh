@@ -90,6 +90,9 @@ readonly SESSION_PATTERN='^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$'
 readonly DROP_IN_PATTERN='^[A-Za-z0-9][A-Za-z0-9._-]*\.ya?ml$'
 readonly PREREQUISITE_PATTERN='^PREREQUISITE:[[:blank:]]+[^[:space:]]'
 readonly RECOVERY_SCOPE='Review-only tasks: report failures without modifying files. Outside reviews, fix only failures caused by authorised changes. Report unrelated, setup or uncertain failures with commands and logs. This hook grants no permission to change the repository or environment or bypass gates.'
+# Gates check only changed files, so a full verification also runs the checks
+# that read every file
+readonly FULL_VERIFICATION="'make quality-gate scope=all', then check every file with 'make lint' and 'make scan-secrets check=all'"
 # A jq function that turns a 'paths' glob into an anchored extended regular
 # expression: '**/' is any number of directories, '*' and '**' are any
 # characters, '?' is one character and every other character stands for itself.
@@ -285,13 +288,13 @@ function record-baseline() {
 
   local session="$1" session_status="$2" state="$STATE_DIR" action=baseline-recorded
   if ! create-state-dir; then
-    emit-allow "Quality gate: cannot create its state directory $state, so no baseline was recorded. Inspect that path and verify with 'make quality-gate scope=all'."
+    emit-allow "Quality gate: cannot create its state directory $state, so no baseline was recorded. Inspect that path and verify with $FULL_VERIFICATION."
     return 0
   fi
   remove-old-state "$state"
   if [[ -z $session ]]; then
     note-hook "$state" UserPromptSubmit "$session" baseline-not-recorded "$session_status" not-evaluated none
-    emit-allow "Quality gate: the session identifier is $session_status, so the hook cannot associate a baseline with this turn. A later stop uses all gates as a conservative fallback, not proof of edits. Inspect the hook session_id and verify with 'make quality-gate scope=all'."
+    emit-allow "Quality gate: the session identifier is $session_status, so the hook cannot associate a baseline with this turn. A later stop uses all gates as a conservative fallback, not proof of edits. Inspect the hook session_id and verify with $FULL_VERIFICATION."
     return 0
   fi
   if [[ -n $session ]]; then
@@ -304,7 +307,7 @@ function record-baseline() {
       if ! write-baseline "$state/$session.baseline"; then
         action=snapshot-failed
         note-hook "$state" UserPromptSubmit "$session" "$action" "$session_status" not-evaluated none
-        emit-allow "Quality gate: cannot read the working tree for $state/$session.baseline. Change selection is unknown. Inspect 'git status --short' and verify with 'make quality-gate scope=all'."
+        emit-allow "Quality gate: cannot read the working tree for $state/$session.baseline. Change selection is unknown. Inspect 'git status --short' and verify with $FULL_VERIFICATION."
         return 0
       fi
     fi
@@ -331,7 +334,7 @@ function write-baseline() {
   fi
   head="$(git rev-parse --verify --quiet HEAD)" || head=none
   printf '=\t%s\0!\tunreadable\0' "$head" > "$baseline_file" || {
-    print-diagnostic error "Quality gate: cannot write baseline $baseline_file. Change selection is unknown. Inspect that path and verify with 'make quality-gate scope=all'. $RECOVERY_SCOPE"
+    print-diagnostic error "Quality gate: cannot write baseline $baseline_file. Change selection is unknown. Inspect that path and verify with $FULL_VERIFICATION. $RECOVERY_SCOPE"
   }
 
   return 1
@@ -382,7 +385,7 @@ function decide-stop() {
 
   local session="$1" active="$2" scratch="$3" state="$STATE_DIR" baseline="" pause=none config source start="" max_blocks blocks=0 budget="${QUALITY_GATE_BUDGET:-}"
   local session_status="$4" selection_reason=not-evaluated selection_scope=none
-  local current="$scratch/current" changes="$scratch/changes" known=true guard_note="" notes message snapshot_ok=true
+  local current="$scratch/current" changes="$scratch/changes" known=true guard_note="" notes message snapshot_ok=true selected fallback_base=""
   if [[ $budget =~ ^[0-9]{1,6}$ ]] && (( 10#$budget > 0 )); then
     budget=$((10#$budget))
   else
@@ -505,8 +508,21 @@ function decide-stop() {
     if [[ $source != "$start" ]]; then
       guard_note="${guard_note:+$guard_note }$(describe-source "$source" "$start")"
     fi
-    guard_note+=" Change selection is unknown. Inspect ${baseline:-$state} and 'git status --short', then verify with 'make quality-gate scope=all'."
-    execute-gates "$config" "" all "$budget" false "$state/logs/${session:-hook}" ||
+    guard_note+=" Change selection is unknown. Inspect ${baseline:-$state} and 'git status --short', then verify with $FULL_VERIFICATION."
+    # This turn's work is uncommitted, untracked or not yet pushed. After a Git
+    # error, every tracked file is checked instead
+    selected=""
+    if collect-fallback-paths "$changes" fallback_base 2> /dev/null; then
+      selected="$changes"
+      if [[ -n $fallback_base ]]; then
+        guard_note+=" Gates received the uncommitted, untracked and unpushed files, compared with $fallback_base."
+      else
+        guard_note+=" Gates received the uncommitted and untracked files. No upstream branch or origin/HEAD was found, so committed changes were not included."
+      fi
+    else
+      guard_note+=" Git could not list the changed files, so gates received every tracked file."
+    fi
+    execute-gates "$config" "$selected" all "$budget" false "$state/logs/${session:-hook}" ||
       guard_note+=" Gate execution stopped early under $state/logs/${session:-hook}. Verification is unknown for the gates that did not run. Inspect that path and run 'make quality-gate scope=all'."
   fi
   write-last-run "$state" Stop "$session" "$session_status" "$selection_reason" "$selection_scope"
@@ -540,7 +556,7 @@ function finish-turn() {
   local state_dir="$1" session="$2"
   if [[ -n $session ]]; then
     rm -f "$state_dir/$session.baseline" "$state_dir/$session.blocks" "$state_dir/$session.blocked" || {
-      print-diagnostic warning "Quality gate: cannot close turn state $state_dir/$session.baseline, $state_dir/$session.blocks and $state_dir/$session.blocked. Turn tracking is unknown, not evidence of a pass. Inspect those paths and verify with 'make quality-gate scope=all'. $RECOVERY_SCOPE"
+      print-diagnostic warning "Quality gate: cannot close turn state $state_dir/$session.baseline, $state_dir/$session.blocks and $state_dir/$session.blocked. Turn tracking is unknown, not evidence of a pass. Inspect those paths and verify with $FULL_VERIFICATION. $RECOVERY_SCOPE"
     }
   fi
 
@@ -787,7 +803,7 @@ function run-gates() {
   fi
   create-state-dir || return "$?"
   collect-changed-paths "$changes" || {
-    print-diagnostic error "Quality gate: change selection is unknown, so gates were not run. Inspect 'git status --short' and the Git errors above, then verify with 'make quality-gate scope=all'. State: $state. $RECOVERY_SCOPE"
+    print-diagnostic error "Quality gate: change selection is unknown, so gates were not run. Inspect 'git status --short' and the Git errors above, then verify with $FULL_VERIFICATION. State: $state. $RECOVERY_SCOPE"
     return 1
   }
   execute-gates "$config" "$changes" "$scope" 0 true "$state/logs/run" || return "$?"
@@ -815,7 +831,7 @@ function list-command() {
   if ! config="$(load-config working-tree)"; then
     return 2
   fi
-  rows="$(jq -r '.gates[] | [.name, .target, .mode, "\(.timeout | floor)s", (if (.paths | length) == 0 then "all" else (.paths | join(" ")) end), .description] | @tsv' <<< "$config")" || {
+  rows="$(jq -r '.gates[] | [.name, .target, .mode, "\(.timeout | floor)s", ((if (.paths | length) == 0 then "all" else (.paths | join(" ")) end) + (if ((.exclude_paths // []) | length) == 0 then "" else " except " + (.exclude_paths | join(" ")) end)), .description] | @tsv' <<< "$config")" || {
     print-diagnostic error "Quality gate: cannot list the validated configuration from $CONFIG_FILE and $CONFIG_DIR. Gates were not run. Inspect the jq errors above and verify with 'make quality-gate-list'. $RECOVERY_SCOPE"
     return 2
   }
@@ -1079,6 +1095,33 @@ function collect-changed-paths() {
   return "$rc"
 }
 
+# Write the paths a turn may have changed when its start is unknown,
+# NUL-separated and sorted: the uncommitted and untracked paths from
+# collect-changed-paths, and the paths changed since the merge base with the
+# upstream branch, or else origin/HEAD. Fail on any Git error or warning.
+# Arguments:
+#   $1=[output file]
+#   $2=[name of the variable set to the ref compared with, empty when none
+#     resolves]
+function collect-fallback-paths() {
+
+  local out="$1" ref merge_base
+  local -n compared_with="$2"
+  compared_with=""
+  collect-changed-paths "$out" || return 1
+  for ref in '@{upstream}' origin/HEAD; do
+    git rev-parse --verify --quiet "$ref^{commit}" > /dev/null 2>&1 || continue
+    merge_base="$(git merge-base "$ref" HEAD)" || return 1
+    git diff -z --name-only --no-renames "$merge_base" HEAD >> "$out" || return 1
+    # shellcheck disable=SC2034 # Returned to the caller by name.
+    compared_with="$ref"
+    break
+  done
+  LC_ALL=C sort -z -u -o "$out" "$out" || return 1
+
+  return 0
+}
+
 # Write the commit and, for every path from collect-changed-paths, its Git mode
 # and content hash. A link is hashed by its target, as Git stores it, a nested
 # repository such as a submodule by its own state, and any other path that is
@@ -1289,7 +1332,7 @@ function changed-guarded-paths() {
 function execute-gates() {
 
   local config="$1" changes="$2" scope="$3" budget="$4" progress="$5" logs="$6"
-  local name target mode timeout patterns limit remaining capped log rc seconds start outcome result
+  local name target mode timeout patterns excludes limit remaining capped log rc seconds start outcome result
   local started=$SECONDS
   mkdir -p "$logs" || {
     print-diagnostic error "Quality gate: cannot create log directory $logs. Gates were not run. Inspect that path and verify with 'make quality-gate'. $RECOVERY_SCOPE"
@@ -1301,17 +1344,17 @@ function execute-gates() {
   if [[ -z $changes ]]; then
     changes="$logs/all-files.nul"
     git ls-files -z --cached > "$changes" || {
-      print-diagnostic error "Quality gate: tracked files could not be listed, so gates were not run. Inspect the Git errors above and verify with 'make quality-gate scope=all'. $RECOVERY_SCOPE"
+      print-diagnostic error "Quality gate: tracked files could not be listed, so gates were not run. Inspect the Git errors above and verify with $FULL_VERIFICATION. $RECOVERY_SCOPE"
       return 1
     }
   fi
-  while IFS=$'\x1f' read -r name target mode timeout patterns; do
+  while IFS=$'\x1f' read -r name target mode timeout patterns excludes; do
     log="$logs/$name.log"
     if ! remove-files "$logs/$name.result" "$log"; then
       print-diagnostic error "Quality gate: cannot remove stale results under $logs for make $target. Verification is unknown. Inspect that path and verify with 'make $target'. $RECOVERY_SCOPE"
       return 1
     fi
-    if [[ $scope == changed && -n $patterns && -n $changes ]] && ! changes-match "$changes" "$patterns"; then
+    if [[ $scope == changed && ( -n $patterns || -n $excludes ) && -n $changes ]] && ! changes-match "$changes" "$patterns" "$excludes"; then
       record-result "$name" "$target" "$mode" skipped 0 0 "$log"
       continue
     fi
@@ -1361,7 +1404,7 @@ function execute-gates() {
     if [[ $progress == true ]]; then
       printf '%-6s %s (%ss)\n' "${outcome^^}" "$name" "$seconds"
     fi
-  done < <(jq -r "$GLOB_TO_ERE"' .gates[] | [.name, .target, .mode, (.timeout | floor | tostring), (.paths | map(ere) | join("\u001e"))] | join("\u001f")' <<< "$config")
+  done < <(jq -r "$GLOB_TO_ERE"' .gates[] | [.name, .target, .mode, (.timeout | floor | tostring), (.paths | map(ere) | join("\u001e")), ((.exclude_paths // []) | map(ere) | join("\u001e"))] | join("\u001f")' <<< "$config")
 
   return 0
 }
@@ -1377,21 +1420,29 @@ function record-result() {
   return 0
 }
 
-# Succeed when a changed path matches one of the patterns. The C locale in a
-# subshell compares bytes, so a name that is not valid UTF-8 still matches, and
-# leaves the caller's locale alone.
+# Succeed when a changed path matches one of the patterns, or every path when
+# there are none, and none of the exclusions. The C locale in a subshell
+# compares bytes, so a name that is not valid UTF-8 still matches, and leaves
+# the caller's locale alone.
 # Arguments:
 #   $1=[file of changed paths, NUL-separated]
 #   $2=[anchored extended regular expressions separated by the ASCII record
-#     separator]
+#     separator, empty for every path]
+#   $3=[anchored extended regular expressions of excluded paths, separated
+#     the same way, empty for none]
 function changes-match() {
 
-  local changes="$1" patterns="$2"
+  local changes="$1" patterns="$2" excludes="${3:-}"
   (
     LC_ALL=C
-    regexes=()
+    regexes=() exclusions=()
     IFS=$'\x1e' read -r -a regexes <<< "$patterns"
+    IFS=$'\x1e' read -r -a exclusions <<< "$excludes"
     while IFS= read -r -d '' file; do
+      for regex in "${exclusions[@]}"; do
+        [[ ! $file =~ $regex ]] || continue 2
+      done
+      [[ ${#regexes[@]} -gt 0 ]] || exit 0
       for regex in "${regexes[@]}"; do
         if [[ $file =~ $regex ]]; then
           exit 0

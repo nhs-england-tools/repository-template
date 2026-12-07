@@ -19,14 +19,19 @@ set -euo pipefail
 #                                       # describes
 #   FORCE_USE_DOCKER=false              # Opt out of Docker when Gitleaks is
 #                                       # installed
-#   QUALITY_GATE_ACTIVE=1               # Scan only QUALITY_GATE_CHANGED_FILES
-#   QUALITY_GATE_CHANGED_FILES=path     # NUL-separated paths for the gate
+#   QUALITY_GATE_ACTIVE=1               # Scan only the files in
+#                                       # QUALITY_GATE_CHANGED_FILES instead
+#                                       # of check
+#   QUALITY_GATE_CHANGED_FILES=path     # Readable NUL-separated list,
+#                                       # required when the gate is active, as
+#                                       # './scripts/quality/git-files.lib.sh'
+#                                       # describes
 #   VERBOSE=true                        # Show all the executed commands,
 #                                       # default is 'false'
 #
 # Exit codes:
 #   0 - No leaks present
-#   1 - Leaks encountered
+#   1 - Leaks encountered, or the gate file list or one of its paths is invalid
 #   126 - The check mode is not recognised
 #   Other - Git, Gitleaks, Docker or image pull failures
 #
@@ -38,15 +43,28 @@ set -euo pipefail
 #   branch                # Commits on this branch since the resolved base ref
 #   whole-history         # Every commit on every branch
 #   last-commit           # The most recent commit only
+#
+# Notes:
+#   1) The quality gate's files are copied to a private folder in the
+#      repository's quality gate state folder, as Gitleaks cannot take a file
+#      list. That folder is inside the repository, so a container runtime
+#      that shares the repository shares it too. The copy is removed when the
+#      scan ends or is stopped.
+#   2) Natively, the Gitleaks binary is resolved with 'mise which' from the
+#      repository root when mise manages it, as a mise shim run from the
+#      private folder could not find the pinned version.
 
 # ==============================================================================
 
 # shellcheck disable=SC1091
 source "$(dirname "${BASH_SOURCE[0]}")/../cicd/github-actions.lib.sh"
 # shellcheck disable=SC1091
-source "$(dirname "${BASH_SOURCE[0]}")/git-base.lib.sh"
+source "$(dirname "${BASH_SOURCE[0]}")/git-files.lib.sh"
 # shellcheck disable=SC1091
 source "$(dirname "${BASH_SOURCE[0]}")/../docker/docker.lib.sh"
+
+# The private copy of the quality gate's files while they are scanned
+GATE_SCAN_DIR=""
 
 # Run secret scanning in the requested check mode(s).
 function main() {
@@ -84,56 +102,77 @@ function main() {
   return 0
 }
 
-# Scan the existing files selected by the quality gate.
+# Scan the existing files selected by the quality gate in a single run. They
+# are copied to a private folder, as Gitleaks cannot take a file list. The copy
+# is removed when the scan ends or is stopped.
 function run-gate-check() {
 
-  local list="${QUALITY_GATE_CHANGED_FILES:-}" file='' rc=0
+  local file state rc=0
   local -a files=()
-  if [[ -z $list || ! -f $list || -L $list || ! -r $list ]]; then
-    print-diagnostic error "QUALITY_GATE_CHANGED_FILES must name a readable NUL-separated changed-file list. Run make scan-secrets check=working-tree-changes to check manually."
-    return 1
-  fi
-  while IFS= read -r -d '' file; do
-    if [[ -z $file || $file == /* || $file == .. || $file == ../* || $file == */../* || $file == */.. ]]; then
-      print-diagnostic error "QUALITY_GATE_CHANGED_FILES contains an invalid path"
-      return 1
-    fi
-    if [[ -d $file && ! -L $file ]]; then
-      print-diagnostic error "Cannot identify changed files inside directory '$file'. Scan it separately before finishing."
-      return 1
-    fi
-    [[ -f $file && ! -L $file ]] || continue
-    if [[ ! -r $file ]]; then
-      print-diagnostic error "Cannot read changed file '$file' for secret scanning."
-      return 1
-    fi
-    [[ $file != -* ]] || file="./$file"
-    files+=("$file")
-  done < "$list"
-  if [[ -n $file ]]; then
-    print-diagnostic error "QUALITY_GATE_CHANGED_FILES must contain NUL-separated paths"
-    return 1
-  fi
+  quality-collect-gate-files files || return "$?"
+  [[ ${#files[@]} -gt 0 ]] || return 0
+  state="$(git rev-parse --git-path quality-gate)" || return "$?"
+  [[ $state == /* ]] || state="$PWD/$state"
+  mkdir -p -- "$state" || return "$?"
+  GATE_SCAN_DIR="$(mktemp -d "$state/scan.XXXXXX")" || return "$?"
+  trap remove-gate-scan-dir EXIT
+  trap 'exit 129' HUP
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
   for file in "${files[@]}"; do
-    run-check gate-file "$file" || rc=$?
+    # A plain copy gets a fresh modification time, so the quality gate's
+    # pruning of week-old state files never removes it during the scan
+    mkdir -p -- "$GATE_SCAN_DIR/$(dirname -- "$file")" && cp -- "$file" "$GATE_SCAN_DIR/$file" || rc=$?
   done
+  if [[ $rc -eq 0 ]]; then
+    run-check gate-files "$GATE_SCAN_DIR" || rc=$?
+  fi
+  remove-gate-scan-dir
+  trap - EXIT HUP INT TERM
   return "$rc"
+}
+
+# Remove the private copy of the quality gate's files, if there is one.
+function remove-gate-scan-dir() {
+
+  if [[ -n $GATE_SCAN_DIR ]]; then
+    rm -rf -- "$GATE_SCAN_DIR"
+    GATE_SCAN_DIR=""
+  fi
+
+  return 0
+}
+
+# Print the Gitleaks binary to run natively. A mise shim picks its version from
+# the current folder, so mise resolves it here, from the repository root.
+function gitleaks-binary() {
+
+  local binary
+  if command -v mise > /dev/null 2>&1 && binary="$(mise which gitleaks 2> /dev/null)" && [[ -x $binary ]]; then
+    printf '%s\n' "$binary"
+  else
+    command -v gitleaks
+  fi
+
+  return 0
 }
 
 # Run a single secret-scanning check, natively or in Docker.
 # Arguments:
 #   $1=[check mode]
-#   $2=[file path for gate-file, optional]
+#   $2=[directory holding the files to scan for gate-files, optional]
 function run-check() {
 
-  local check="$1" file="${2:-}"
+  local check="$1" scan="${2:-}" binary
   local -a args=()
   if command -v gitleaks > /dev/null 2>&1 && ! is-arg-true "${FORCE_USE_DOCKER:-true}"; then
-    get-gitleaks-args args "$check" "$PWD" "$file" || return "$?"
-    run-gitleaks-natively "${args[@]}" || return "$?"
+    binary="$(gitleaks-binary)" || return "$?"
+    get-gitleaks-args args "$check" "$PWD" || return "$?"
+    # Running inside the scan directory keeps finding paths relative
+    (cd "${scan:-.}" && run-gitleaks-natively "$binary" "${args[@]}") || return "$?"
   else
-    get-gitleaks-args args "$check" /workdir "$file" || return "$?"
-    run-gitleaks-in-docker /workdir "$check" "${args[@]}" || return "$?"
+    get-gitleaks-args args "$check" /workdir || return "$?"
+    run-gitleaks-in-docker /workdir "$check" "$scan" "${args[@]}" || return "$?"
   fi
 
   return 0
@@ -144,9 +183,9 @@ function run-check() {
 #   $1=[name of the caller's result array]
 #   $2=[check mode]
 #   $3=[project's top-level directory]
-#   $4=[file path for gate-file, optional]
 function get-gitleaks-args() {
 
+  # shellcheck disable=SC2178
   local -n result="$1"
   local check="$2" dir="$3"
   result=()
@@ -161,8 +200,8 @@ function get-gitleaks-args() {
       # files.
       result=(detect --no-git --source "$dir" --verbose --redact)
       ;;
-    "gate-file")
-      result=(detect --no-git --source "$4" --verbose --redact)
+    "gate-files")
+      result=(detect --no-git --source . --verbose --redact)
       ;;
     "branch")
       # Scan only the commits unique to this branch, i.e. those reachable from
@@ -204,14 +243,17 @@ function get-gitleaks-args() {
 
 # Run Gitleaks natively.
 # Arguments:
+#   $1=[Gitleaks binary]
 #   $@=[Gitleaks arguments]
 function run-gitleaks-natively() {
 
+  local binary="$1"
+  shift
   # Isolate from the caller's global/system git config (e.g. a customised
   # `log.date` format breaks gitleaks' git-log parsing and silently drops the
   # commit hash from findings), so results match the Docker image's git
   # defaults regardless of the developer machine's configuration.
-  GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null gitleaks "$@" || return "$?"
+  GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null "$binary" "$@" || return "$?"
 
   return 0
 }
@@ -220,15 +262,19 @@ function run-gitleaks-natively() {
 # Arguments:
 #   $1=[directory to mount as a volume]
 #   $2=[check mode]
+#   $3=[directory of files to scan for gate-files, empty otherwise]
 #   $@=[Gitleaks arguments]
 function run-gitleaks-in-docker() {
 
-  local dir="$1" check="$2" git_dir common_dir rc=0 i
-  shift 2
+  local dir="$1" check="$2" scan="$3" git_dir common_dir rc=0 i
+  shift 3
   local -a scan_args=("$@") git_args=()
   local -a docker_args=(run --rm --platform "$DOCKER_PLATFORM"
     --network none --volume "$PWD:$dir:ro" --workdir "$dir")
-  if [[ "$check" != working-tree-changes && "$check" != gate-file ]]; then
+  if [[ "$check" == gate-files ]]; then
+    docker_args+=(--volume "$scan:/scan:ro" --workdir /scan)
+  fi
+  if [[ "$check" != working-tree-changes && "$check" != gate-files ]]; then
     git_dir="$(git rev-parse --absolute-git-dir)" || return "$?"
     common_dir="$(git rev-parse --path-format=absolute --git-common-dir)" || return "$?"
     # Linked worktrees keep their index and shared history outside the checkout.
@@ -262,7 +308,7 @@ function run-gitleaks-in-docker() {
 
   local image
   image=$(name=ghcr.io/gitleaks/gitleaks docker-get-image-version-and-pull) || return "$?"
-  if [[ "$check" != working-tree-changes && "$check" != gate-file ]]; then
+  if [[ "$check" != working-tree-changes && "$check" != gate-files ]]; then
     docker "${docker_args[@]}" --entrypoint git "$image" \
       "${git_args[@]}" > /dev/null || rc=$?
     if [[ $rc -ne 0 ]]; then

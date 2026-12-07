@@ -40,6 +40,7 @@ function main() {
     test-check-markdown-links-does-nothing-without-markdown-changes \
     test-check-markdown-links-all-passes-each-existing-file \
     test-check-markdown-links-working-tree-and-staged-select-the-right-files \
+    test-check-markdown-links-gate-checks-only-listed-files \
     test-check-markdown-links-branch-skips-deleted-files \
     test-check-markdown-links-fails-when-the-base-branch-is-missing \
     test-check-markdown-links-propagates-lychee-failure \
@@ -197,6 +198,24 @@ function test-check-markdown-links-working-tree-and-staged-select-the-right-file
   assert-equal 0 "$TEST_STATUS" "exit status of staged-changes"
   assert-equal "$options -- README.md" "$(test-stub-calls lychee | sed -n 1p)" "working-tree-changes call"
   assert-equal "$options -- docs/guide.md" "$(test-stub-calls lychee | sed -n 2p)" "staged-changes call"
+
+  return 0
+}
+
+function test-check-markdown-links-gate-checks-only-listed-files() {
+
+  # Arrange
+  local options="--config $TEST_TMP/repo/scripts/config/lychee.toml --no-progress --quiet"
+  quality-create-fixture-repo README.md docs/guide.md
+  test-isolate-path
+  test-stub lychee
+  cd "$TEST_TMP/repo"
+  printf '%s\0' docs/guide.md > "$TEST_TMP/changed"
+  # Act
+  test-capture env check=all QUALITY_GATE_ACTIVE=1 QUALITY_GATE_CHANGED_FILES="$TEST_TMP/changed" ./scripts/quality/check-markdown-links.sh
+  # Assert
+  assert-equal 0 "$TEST_STATUS" "exit status"
+  assert-equal "$options -- docs/guide.md" "$(test-stub-calls lychee)" "the only lychee call"
 
   return 0
 }

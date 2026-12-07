@@ -20,21 +20,25 @@ set -euo pipefail
 #   QUALITY_GATE_ACTIVE=1
 #       Select Markdown paths from QUALITY_GATE_CHANGED_FILES instead of check
 #   QUALITY_GATE_CHANGED_FILES=path
-#       Readable NUL-separated list, required when the gate is active
+#       Readable NUL-separated list, required when the gate is active, as
+#       './scripts/quality/git-files.lib.sh' describes
 #   VERBOSE=true
 #       Show all the executed commands, default is 'false'
 #
 # Exit codes:
 #   0 - All files formatted successfully
-#   1 - Formatting failed, the gate file list is invalid, Docker mode has no
-#       exact Prettier pin, or the branch to compare with is not found
+#   1 - Formatting failed, the gate file list or one of its paths is invalid,
+#       Docker mode has no exact Prettier pin, or the branch to compare with is
+#       not found
 #   126 - The check mode is not recognised
 #   Other - Non-zero statuses from Git, Prettier, Docker or image pulls
 #
 # Notes:
 #   1) Check modes select existing Markdown files known to Git, as described in
 #      './scripts/quality/git-files.lib.sh'. They do not select untracked files.
-#      The quality gate can select existing untracked Markdown files.
+#      The quality gate can select existing untracked Markdown files. Neither
+#      selects a path with a symbolic link anywhere in it, so Prettier never
+#      rewrites a file outside the repository.
 #   2) Prettier rewrites the files in place. Its exact version is the
 #      'npm:prettier' entry in the '[tools]' table of 'mise.toml', which
 #      'make config' installs. In Docker, npx downloads that version at run
@@ -57,13 +61,11 @@ function main() {
 
   cd "$(git rev-parse --show-toplevel)"
 
-  local check_mode=${check:-working-tree-changes}
+  local check_mode
   local -a files=()
-  if [[ ${QUALITY_GATE_ACTIVE:-} == 1 ]]; then
-    quality-collect-gate-files files || return "$?"
-  else
-    quality-collect-git-files files "$check_mode" '*.md' || return "$?"
-  fi
+  check_mode="$(quality-check-mode "${check:-working-tree-changes}")"
+  quality-collect-git-files files "$check_mode" '*.md' || return "$?"
+  quality-remove-symbolic-links files || return "$?"
   # Prettier would read the patterns relative to 'scripts/config/'
   quality-remove-ignored-paths files ./scripts/config/.prettierignore || return "$?"
 
@@ -75,29 +77,6 @@ function main() {
     run-prettier-natively "${files[@]}" || return "$?"
   else
     run-prettier-in-docker "${files[@]}" || return "$?"
-  fi
-
-  return 0
-}
-
-# Collect existing Markdown paths from the quality gate's turn snapshot.
-function quality-collect-gate-files() {
-
-  # shellcheck disable=SC2178
-  local -n result="$1" || return "$?"
-  local list="${QUALITY_GATE_CHANGED_FILES:-}" file=
-  result=()
-  if [[ -z $list || ! -f $list || -L $list || ! -r $list ]]; then
-    print-diagnostic error "QUALITY_GATE_CHANGED_FILES must name a readable NUL-separated changed-file list when the quality gate is active"
-    return 1
-  fi
-  while IFS= read -r -d '' file; do
-    [[ $file == *.md && -f $file ]] || continue
-    result+=("$file")
-  done < "$list"
-  if [[ -n $file ]]; then
-    print-diagnostic error "QUALITY_GATE_CHANGED_FILES must contain NUL-separated paths"
-    return 1
   fi
 
   return 0

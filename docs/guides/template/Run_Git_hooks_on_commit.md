@@ -16,9 +16,10 @@ make githooks-config
 make githooks-run
 ```
 
-`make githooks-run` runs the configured hooks against all files. The secret
-hooks scan committed history and staged changes. The staged scan reads the Git
-index even when the hooks are run against all files. Run
+`make githooks-run` runs the configured hooks once. The lint hooks check only
+staged files, so commits stay fast. Run `make lint` to check every tracked file.
+The secret hooks scan committed history and staged changes. The staged scan
+reads the Git index even when the hooks are run against all files. Run
 `make scan-secrets check=all` to check other local changes. See
 [Scan secrets](Scan_secrets.md) for scopes and limitations.
 

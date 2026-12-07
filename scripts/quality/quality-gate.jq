@@ -28,15 +28,16 @@ def only($allowed; $where):
 # Apply the built-in defaults to one merged gate and validate each field. A disabled gate yields nothing.
 def resolve($name; $gate):
   ({mode: "block", timeout: 120, enabled: true} + $gate) as $g
-  | ($g | only(["name", "target", "mode", "timeout", "paths", "enabled", "description"]; "gate \($name)")) as $_
+  | ($g | only(["name", "target", "mode", "timeout", "paths", "exclude_paths", "enabled", "description"]; "gate \($name)")) as $_
   | require($g.enabled | type == "boolean"; "gate \($name): enabled must be true or false")
   | if $g.enabled then
       require($g.target | token("^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$"); "gate \($name): target must be a Make target name, for example lint")
       | require($g.mode | IN("block", "warn"); "gate \($name): mode must be block or warn")
       | require($g.timeout | whole(1; 1800); "gate \($name): timeout must be a whole number of seconds from 1 to 1800")
       | require(($g.paths // []) | type == "array" and all(.[]; type == "string" and length > 0 and (test("[\u0000-\u001f]") | not)); "gate \($name): paths must be a list of non-empty globs")
+      | require(($g.exclude_paths // []) | type == "array" and all(.[]; type == "string" and length > 0 and (test("[\u0000-\u001f]") | not)); "gate \($name): exclude_paths must be a list of non-empty globs")
       | require(($g.description // "") | type == "string"; "gate \($name): description must be text")
-      | $g | {name, target, mode, timeout, paths: ($g.paths // []), description: ($g.description // "")}
+      | $g | {name, target, mode, timeout, paths: ($g.paths // []), exclude_paths: ($g.exclude_paths // []), description: ($g.description // "")}
     else
       empty
     end;

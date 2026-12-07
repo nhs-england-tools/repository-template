@@ -26,7 +26,7 @@ function main() {
   cd "$(git rev-parse --show-toplevel)"
 
   # The caller's options must not reach the code under test
-  unset -v GITHUB_BASE_REF BRANCH_NAME QUALITY_PR_BASE GITHUB_ACTIONS
+  unset -v GITHUB_BASE_REF BRANCH_NAME QUALITY_PR_BASE GITHUB_ACTIONS QUALITY_GATE_CHANGED_FILES
 
   test-run-suite \
     test-quality-collect-git-files-all-selects-existing-tracked-files \
@@ -41,7 +41,16 @@ function main() {
     test-quality-collect-git-files-annotates-an-unknown-mode-in-github-actions \
     test-quality-remove-ignored-paths-uses-git-ignore-rules-from-the-root \
     test-quality-remove-ignored-paths-keeps-every-path-without-an-ignore-file \
-    test-quality-remove-ignored-paths-fails-when-git-fails
+    test-quality-remove-ignored-paths-fails-when-git-fails \
+    test-quality-collect-gate-files-selects-existing-regular-files \
+    test-quality-collect-gate-files-skips-paths-through-symlinked-directories \
+    test-quality-collect-git-files-quality-gate-mode-reads-the-list \
+    test-quality-check-mode-prefers-the-gate-while-active \
+    test-quality-remove-symbolic-links-drops-every-linked-path \
+    test-quality-collect-gate-files-rejects-invalid-lists \
+    test-quality-collect-gate-files-rejects-paths-outside-the-repository \
+    test-quality-collect-gate-files-rejects-changed-directories \
+    test-quality-collect-gate-files-rejects-unreadable-files
 
   return 0
 }
@@ -83,6 +92,37 @@ function git-files-test-collect() {
   else
     quality-collect-git-files selected "$mode" "$path_filter" || return "$?"
   fi
+  for path in "${selected[@]}"; do
+    printf 'selected %q\n' "$path"
+  done
+  for path in "${deleted[@]}"; do
+    printf 'deleted %q\n' "$path"
+  done
+
+  return 0
+}
+
+# Write the given paths as a NUL-separated changed-file list to
+# "$TEST_TMP/changed".
+# Arguments:
+#   $@=[paths to list]
+function git-files-test-write-gate-list() {
+
+  printf '%s\0' "$@" > "$TEST_TMP/changed"
+
+  return 0
+}
+
+# Collect the quality gate's changed files in the current repository and print
+# each selected and deleted path on its own line, quoted with printf %q.
+# Arguments:
+#   $1=[Bash pattern, empty for every path]
+function git-files-test-collect-gate() {
+
+  local -a selected=() deleted=()
+  local path
+  source ./scripts/quality/git-files.lib.sh
+  quality-collect-gate-files selected "$1" deleted || return "$?"
   for path in "${selected[@]}"; do
     printf 'selected %q\n' "$path"
   done
@@ -321,6 +361,175 @@ function test-quality-remove-ignored-paths-fails-when-git-fails() {
   # Assert
   assert-equal 7 "$rc" "$EXIT_STATUS_LABEL"
   assert-equal a.md "${paths[*]}" "paths are unchanged"
+
+  return 0
+}
+
+function test-quality-collect-gate-files-selects-existing-regular-files() {
+
+  # Arrange
+  local newline_file=$'new\nline.md' expected='' path
+  git-files-test-create-repo a.md -dash.md "$newline_file" b.txt
+  cd "$TEST_TMP/repo"
+  printf 'untracked\n' > untracked.md
+  ln -s a.md link.md
+  git-files-test-write-gate-list a.md -dash.md "$newline_file" b.txt untracked.md link.md gone.md
+  # Act
+  QUALITY_GATE_CHANGED_FILES="$TEST_TMP/changed" test-capture git-files-test-collect-gate '*.md'
+  # Assert
+  for path in a.md ./-dash.md "$newline_file" untracked.md; do
+    expected+="$(printf 'selected %q' "$path")"$'\n'
+  done
+  expected+='deleted gone.md'
+  assert-equal 0 "$TEST_STATUS" "$EXIT_STATUS_LABEL"
+  assert-equal "$expected" "$TEST_STDOUT" "$SELECTION_LABEL"
+
+  return 0
+}
+
+function test-quality-collect-gate-files-skips-paths-through-symlinked-directories() {
+
+  # Arrange
+  git-files-test-create-repo a.md
+  cd "$TEST_TMP/repo"
+  mkdir "$TEST_TMP/outside"
+  printf 'outside\n' > "$TEST_TMP/outside/b.md"
+  ln -s "$TEST_TMP/outside" linked
+  git-files-test-write-gate-list linked/b.md a.md
+  # Act
+  QUALITY_GATE_CHANGED_FILES="$TEST_TMP/changed" test-capture git-files-test-collect-gate '*.md'
+  # Assert
+  assert-equal 0 "$TEST_STATUS" "$EXIT_STATUS_LABEL"
+  assert-equal "selected a.md" "$TEST_STDOUT" "$SELECTION_LABEL"
+
+  return 0
+}
+
+function test-quality-collect-git-files-quality-gate-mode-reads-the-list() {
+
+  # Arrange
+  git-files-test-create-repo a.md b.txt
+  cd "$TEST_TMP/repo"
+  printf 'new\n' > new.md
+  git-files-test-write-gate-list b.txt new.md gone.md
+  # Act
+  QUALITY_GATE_CHANGED_FILES="$TEST_TMP/changed" test-capture git-files-test-collect quality-gate '*.md' deleted
+  # Assert
+  assert-equal 0 "$TEST_STATUS" "$EXIT_STATUS_LABEL"
+  assert-equal $'selected new.md\ndeleted gone.md' "$TEST_STDOUT" "$SELECTION_LABEL"
+
+  return 0
+}
+
+function test-quality-check-mode-prefers-the-gate-while-active() {
+
+  # Arrange
+  source ./scripts/quality/git-files.lib.sh
+  # Act
+  local active inactive
+  active="$(QUALITY_GATE_ACTIVE=1 quality-check-mode all)"
+  inactive="$(QUALITY_GATE_ACTIVE='' quality-check-mode all)"
+  # Assert
+  assert-equal quality-gate "$active" "active gate"
+  assert-equal all "$inactive" "no gate"
+
+  return 0
+}
+
+function test-quality-remove-symbolic-links-drops-every-linked-path() {
+
+  # Arrange
+  git-files-test-create-repo a.md dir/b.md
+  cd "$TEST_TMP/repo"
+  ln -s a.md link.md
+  ln -s dir linked
+  source ./scripts/quality/git-files.lib.sh
+  local -a paths=(a.md link.md linked/b.md dir/b.md)
+  # Act
+  quality-remove-symbolic-links paths
+  # Assert
+  assert-equal "a.md dir/b.md" "${paths[*]}" "$SELECTION_LABEL"
+
+  return 0
+}
+
+function test-quality-collect-gate-files-rejects-invalid-lists() {
+
+  # Arrange
+  git-files-test-create-repo a.md
+  cd "$TEST_TMP/repo"
+  printf 'a.md' > "$TEST_TMP/unterminated"
+  git-files-test-write-gate-list a.md
+  ln -s "$TEST_TMP/changed" "$TEST_TMP/linked"
+  local list
+  # Act and assert
+  test-capture git-files-test-collect-gate '*.md'
+  assert-equal 1 "$TEST_STATUS" "unset list $EXIT_STATUS_LABEL"
+  assert-contains "$TEST_STDERR" "QUALITY_GATE_CHANGED_FILES" "unset list diagnostic"
+  for list in "$TEST_TMP/missing" "$TEST_TMP/linked" "$TEST_TMP/unterminated"; do
+    QUALITY_GATE_CHANGED_FILES="$list" test-capture git-files-test-collect-gate '*.md'
+    assert-equal 1 "$TEST_STATUS" "$list $EXIT_STATUS_LABEL"
+    assert-contains "$TEST_STDERR" "QUALITY_GATE_CHANGED_FILES" "$list diagnostic"
+    assert-equal "" "$TEST_STDOUT" "$list $SELECTION_LABEL"
+  done
+
+  return 0
+}
+
+function test-quality-collect-gate-files-rejects-paths-outside-the-repository() {
+
+  # Arrange
+  git-files-test-create-repo a.md
+  cd "$TEST_TMP/repo"
+  printf 'outside\n' > "$TEST_TMP/outside.md"
+  local path
+  # Act and assert, including paths that the pattern would not select
+  for path in '' "$TEST_TMP/outside.md" .. ../outside.md docs/../../outside.md docs/.. ../outside.txt; do
+    git-files-test-write-gate-list a.md "$path"
+    QUALITY_GATE_CHANGED_FILES="$TEST_TMP/changed" test-capture git-files-test-collect-gate '*.md'
+    assert-equal 1 "$TEST_STATUS" "'$path' $EXIT_STATUS_LABEL"
+    assert-contains "$TEST_STDERR" "invalid path" "'$path' diagnostic"
+    assert-equal "" "$TEST_STDOUT" "'$path' $SELECTION_LABEL"
+  done
+
+  return 0
+}
+
+function test-quality-collect-gate-files-rejects-changed-directories() {
+
+  # Arrange
+  git-files-test-create-repo a.md
+  cd "$TEST_TMP/repo"
+  mkdir nested.md nested
+  git-files-test-write-gate-list a.md nested
+  # Act
+  QUALITY_GATE_CHANGED_FILES="$TEST_TMP/changed" test-capture git-files-test-collect-gate '*.md'
+  local unmatched_status="$TEST_STATUS" unmatched_stdout="$TEST_STDOUT"
+  git-files-test-write-gate-list a.md nested.md
+  QUALITY_GATE_CHANGED_FILES="$TEST_TMP/changed" test-capture git-files-test-collect-gate '*.md'
+  # Assert
+  assert-equal 0 "$unmatched_status" "unmatched directory $EXIT_STATUS_LABEL"
+  assert-equal "selected a.md" "$unmatched_stdout" "unmatched directory $SELECTION_LABEL"
+  assert-equal 1 "$TEST_STATUS" "matched directory $EXIT_STATUS_LABEL"
+  assert-contains "$TEST_STDERR" "nested.md" "matched directory diagnostic"
+
+  return 0
+}
+
+function test-quality-collect-gate-files-rejects-unreadable-files() {
+
+  # Arrange
+  git-files-test-create-repo a.md
+  cd "$TEST_TMP/repo"
+  chmod 000 a.md
+  git-files-test-write-gate-list a.md
+  # Act
+  QUALITY_GATE_CHANGED_FILES="$TEST_TMP/changed" test-capture git-files-test-collect-gate '*.md'
+  chmod 600 a.md
+  # Assert
+  assert-equal 1 "$TEST_STATUS" "$EXIT_STATUS_LABEL"
+  assert-contains "$TEST_STDERR" "a.md" "diagnostic"
+  assert-equal "" "$TEST_STDOUT" "$SELECTION_LABEL"
 
   return 0
 }

@@ -62,6 +62,7 @@ function main() {
     test-security-readiness-skips-untracked-files \
     test-security-readiness-fails-without-tracked-workflows \
     test-security-readiness-scoped-mode-checks-only-changed-files \
+    test-security-readiness-gate-checks-only-listed-files \
     test-security-readiness-scoped-mode-without-changes-passes \
     test-security-readiness-scoped-mode-checks-every-file-when-the-allowlist-changes \
     test-security-readiness-scoped-mode-checks-every-file-when-the-rules-change \
@@ -236,6 +237,22 @@ function test-security-readiness-scoped-mode-checks-only-changed-files() {
   # Assert
   assert-equal 0 "$TEST_STATUS" "working-tree-changes $EXIT_STATUS_LABEL: $TEST_STDERR"
   assert-equal "" "$TEST_STDERR" "only the unstaged safe workflow"
+
+  return 0
+}
+
+function test-security-readiness-gate-checks-only-listed-files() {
+
+  # Arrange
+  security-readiness-write-fixture workflows/existing.yaml "$PRIVILEGED_WORKFLOW"
+  security-readiness-write-fixture workflows/test.yaml "$SAFE_WORKFLOW"
+  security-readiness-create-repo
+  printf '%s\0' .github/workflows/test.yaml > "$TEST_TMP/changed"
+  # Act
+  security-readiness-run-check check=all QUALITY_GATE_ACTIVE=1 QUALITY_GATE_CHANGED_FILES="$TEST_TMP/changed"
+  # Assert
+  assert-equal 0 "$TEST_STATUS" "$EXIT_STATUS_LABEL: $TEST_STDERR"
+  assert-equal "" "$TEST_STDERR" "only the listed safe workflow"
 
   return 0
 }
@@ -1906,7 +1923,7 @@ function test-security-readiness-precommit-order() {
   # Assert
   assert-equal 'check-pipeline-contract check-security-readiness' "$(jq -r '[.[] | select(.id | IN("check-pipeline-contract", "check-security-readiness", "check-workflow-security", "check-repository-readiness"))] | map(.id) | join(" ")' <<< "$hooks")" 'only one security hook, after pipeline contract'
   assert-equal true "$(jq -r '.always_run and .verbose and (.pass_filenames == false)' <<< "$configuration")" 'security readiness always runs with visible output'
-  assert-equal 'make lint-security-readiness check=all' "$(jq -r '.entry' <<< "$configuration")" 'canonical pre-commit target'
+  assert-equal 'make lint-security-readiness check=staged-changes' "$(jq -r '.entry' <<< "$configuration")" 'canonical pre-commit target'
 
   return 0
 }

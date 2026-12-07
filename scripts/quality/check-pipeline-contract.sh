@@ -30,7 +30,9 @@ set -euo pipefail
 #
 # Notes:
 #   1) Check modes select existing files known to Git, as described in
-#      './scripts/quality/git-files.lib.sh'. Untracked files are never checked.
+#      './scripts/quality/git-files.lib.sh'. With QUALITY_GATE_ACTIVE=1, the
+#      quality gate's changed-file list replaces check and can include
+#      untracked files.
 #   2) A scoped mode that changes or deletes the rules in
 #      check-pipeline-contract.jq or this script checks every workflow.
 #   3) Each rule is a 'rule_*' function in check-pipeline-contract.jq, with a
@@ -49,7 +51,8 @@ function main() {
 
   cd "$(git rev-parse --show-toplevel)"
 
-  local check_mode=${check:-all}
+  local check_mode
+  check_mode="$(quality-check-mode "${check:-all}")"
   local dir=${dir:-.github/workflows}
   local file tool failed=0
   local -a workflows=()

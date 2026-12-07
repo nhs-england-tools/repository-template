@@ -54,6 +54,7 @@ function main() {
     test-runner-keeps-mixed-failures-genuine \
     test-runner-does-not-classify-log-markers \
     test-runner-isolates-private-result-from-children \
+    test-runner-keeps-the-quality-gate-mode-from-suites \
     test-runner-fails-when-result-cannot-be-published \
     test-runner-rejects-relative-result-path \
     test-runner-all-unavailable-remains-nonzero-without-result-file \
@@ -516,6 +517,19 @@ function test-runner-isolates-private-result-from-children() {
   assert-equal 77 "$TEST_STATUS" "$EXIT_STATUS_LABEL"
   assert-contains "$TEST_STDOUT" "private: unset"
   assert-equal prerequisite "$(cat "$QUALITY_GATE_RESULT_FILE")" "parent publishes aggregate prerequisite verdict"
+
+  return 0
+}
+
+function test-runner-keeps-the-quality-gate-mode-from-suites() {
+
+  # Arrange
+  write-fixture a.test.sh "echo \"gate: \${QUALITY_GATE_ACTIVE-unset} \${QUALITY_GATE_CHANGED_FILES-unset}\"; $PASSING_SUITE_BODY"
+  # Act
+  QUALITY_GATE_ACTIVE=1 QUALITY_GATE_CHANGED_FILES="$TEST_TMP/changed" run-runner
+  # Assert
+  assert-equal 0 "$TEST_STATUS" "$EXIT_STATUS_LABEL"
+  assert-contains "$TEST_STDOUT" "gate: unset unset"
 
   return 0
 }

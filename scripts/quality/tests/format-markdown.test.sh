@@ -56,7 +56,9 @@ function main() {
     test-format-markdown-does-nothing-when-every-file-is-ignored \
     test-format-markdown-gate-formats-only-changed-markdown \
     test-format-markdown-gate-requires-changed-file-list \
-    test-format-markdown-gate-rejects-malformed-changed-file-list
+    test-format-markdown-gate-rejects-malformed-changed-file-list \
+    test-format-markdown-gate-rejects-paths-outside-the-repository \
+    test-format-markdown-skips-symlinks
 
   return 0
 }
@@ -494,6 +496,52 @@ function test-format-markdown-gate-rejects-malformed-changed-file-list() {
   assert-equal 1 "$TEST_STATUS" "$EXIT_STATUS_LABEL"
   assert-contains "$TEST_STDERR" "NUL-separated"
   assert-stub-not-called prettier
+
+  return 0
+}
+
+function test-format-markdown-gate-rejects-paths-outside-the-repository() {
+
+  # Arrange
+  quality-create-fixture-repo README.md
+  test-isolate-path
+  test-stub prettier
+  cd "$TEST_TMP/repo"
+  printf 'outside\n' > "$TEST_TMP/outside.md"
+  printf '%s\0' README.md ../outside.md > changed.nul
+  # Act
+  test-capture env QUALITY_GATE_ACTIVE=1 QUALITY_GATE_CHANGED_FILES="$PWD/changed.nul" ./scripts/quality/format-markdown.sh
+  # Assert
+  assert-equal 1 "$TEST_STATUS" "$EXIT_STATUS_LABEL"
+  assert-contains "$TEST_STDERR" "invalid path"
+  assert-stub-not-called prettier
+
+  return 0
+}
+
+function test-format-markdown-skips-symlinks() {
+
+  # Arrange
+  quality-create-fixture-repo README.md
+  test-isolate-path
+  test-stub prettier
+  cd "$TEST_TMP/repo"
+  printf 'outside\n' > "$TEST_TMP/outside.md"
+  ln -s "$TEST_TMP/outside.md" link.md
+  git add link.md
+  git commit -q -m link
+  printf '%s\0' README.md link.md > changed.nul
+  # Act
+  test-capture env check=all ./scripts/quality/format-markdown.sh
+  local check_status="$TEST_STATUS" check_calls
+  check_calls="$(test-stub-calls prettier)"
+  test-capture env QUALITY_GATE_ACTIVE=1 QUALITY_GATE_CHANGED_FILES="$PWD/changed.nul" ./scripts/quality/format-markdown.sh
+  # Assert
+  assert-equal 0 "$check_status" "check mode $EXIT_STATUS_LABEL"
+  assert-contains "$check_calls" "README.md" "check mode formats regular files"
+  assert-not-contains "$check_calls" "link.md" "check mode skips symlinks"
+  assert-equal 0 "$TEST_STATUS" "gate $EXIT_STATUS_LABEL"
+  assert-not-contains "$(test-stub-calls prettier)" "link.md" "gate skips symlinks"
 
   return 0
 }

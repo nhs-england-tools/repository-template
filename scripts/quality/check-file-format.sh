@@ -32,7 +32,9 @@ set -euo pipefail
 #
 # Notes:
 #   1) Check modes select existing files known to Git, as described in
-#      './scripts/quality/git-files.lib.sh'. Untracked files are never checked.
+#      './scripts/quality/git-files.lib.sh'. With QUALITY_GATE_ACTIVE=1, the
+#      quality gate's changed-file list replaces check and can include
+#      untracked files.
 #   2) Exclusions are Go/RE2 regular expressions in
 #      './scripts/config/editorconfig-checker.json', matched against paths
 #      relative to the repository root. Escape literal dots and anchor patterns,
@@ -55,7 +57,7 @@ function main() {
   cd "$(git rev-parse --show-toplevel)"
 
   local -a files=() dry_run_opt=()
-  quality-collect-git-files files "${check:-working-tree-changes}" || return "$?"
+  quality-collect-git-files files "$(quality-check-mode "${check:-working-tree-changes}")" || return "$?"
   if [[ ${#files[@]} -eq 0 ]]; then
     echo "No files to check"
     return 0

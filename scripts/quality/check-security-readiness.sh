@@ -37,7 +37,9 @@ set -euo pipefail
 #
 # Notes:
 #   1) Check modes select workflows and actions known to Git, as described in
-#      './scripts/quality/git-files.lib.sh'. Untracked files are never checked.
+#      './scripts/quality/git-files.lib.sh'. With QUALITY_GATE_ACTIVE=1, the
+#      quality gate's changed-file list replaces check and can include
+#      untracked files.
 #   2) A scoped mode that changes or deletes the allowlist, the rules in
 #      check-security-readiness.jq or this script checks every workflow and
 #      local action, since they apply to all of them.
@@ -70,7 +72,8 @@ function main() {
 
   cd "$(git rev-parse --show-toplevel)"
 
-  local check_mode=${check:-all}
+  local check_mode
+  check_mode="$(quality-check-mode "${check:-all}")"
   local dir=${dir:-.github/workflows}
   local actions_dir=${actions_dir:-.github/actions}
   local allowlist=${allowlist:-scripts/config/security-readiness.yaml}

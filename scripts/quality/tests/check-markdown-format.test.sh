@@ -42,6 +42,7 @@ function main() {
     test-check-markdown-format-all-passes-each-existing-file \
     test-check-markdown-format-preserves-unusual-paths-through-frontmatter \
     test-check-markdown-format-working-tree-and-staged-select-the-right-files \
+    test-check-markdown-format-gate-checks-only-listed-files \
     test-check-markdown-format-branch-skips-deleted-files \
     test-check-markdown-format-fails-when-the-base-branch-is-missing \
     test-check-markdown-format-propagates-markdownlint-failure \
@@ -154,6 +155,24 @@ function test-check-markdown-format-working-tree-and-staged-select-the-right-fil
   assert-equal 0 "$TEST_STATUS" "exit status of staged-changes"
   assert-equal "$options -- README.md" "$(test-stub-calls markdownlint | sed -n 1p)" "working-tree-changes call"
   assert-equal "$options -- docs/my\\ doc.md" "$(test-stub-calls markdownlint | sed -n 2p)" "staged-changes call"
+
+  return 0
+}
+
+function test-check-markdown-format-gate-checks-only-listed-files() {
+
+  # Arrange
+  local options="--config $TEST_TMP/repo/scripts/config/markdownlint.yaml --ignore-path $TEST_TMP/repo/scripts/config/.markdownlintignore"
+  quality-create-fixture-repo README.md docs/guide.md
+  test-isolate-path python3
+  test-stub markdownlint
+  cd "$TEST_TMP/repo"
+  printf '%s\0' docs/guide.md > "$TEST_TMP/changed"
+  # Act
+  test-capture env check=all QUALITY_GATE_ACTIVE=1 QUALITY_GATE_CHANGED_FILES="$TEST_TMP/changed" ./scripts/quality/check-markdown-format.sh
+  # Assert
+  assert-equal 0 "$TEST_STATUS" "exit status"
+  assert-equal "$options -- docs/guide.md" "$(test-stub-calls markdownlint)" "the only markdownlint call"
 
   return 0
 }

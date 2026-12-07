@@ -57,6 +57,8 @@ function main() {
     test-check-shell-lint-scoped-mode-lints-every-script-when-mise-toml-changes \
     test-check-shell-lint-scoped-mode-falls-back-over-context \
     test-check-shell-lint-scoped-mode-lints-callers-of-a-deleted-script \
+    test-check-shell-lint-gate-lints-callers-of-a-listed-deleted-script \
+    test-check-shell-lint-gate-lints-a-listed-untracked-script \
     test-check-shell-lint-scoped-mode-lints-callers-of-a-renamed-script \
     test-check-shell-lint-scoped-mode-skips-a-script-deleted-only-from-the-index \
     test-check-shell-lint-scoped-modes-skip-untracked-scripts \
@@ -367,6 +369,47 @@ function test-check-shell-lint-scoped-mode-lints-callers-of-a-deleted-script() {
   assert-equal 0 "$TEST_STATUS" "$EXIT_STATUS_LABEL"
   assert-equal "$(check-shell-lint-call-line -f quiet -- scripts/caller.sh)" "$(test-stub-calls shellcheck)" \
     "the caller of the deleted library"
+
+  return 0
+}
+
+function test-check-shell-lint-gate-lints-callers-of-a-listed-deleted-script() {
+
+  # Arrange
+  quality-create-fixture-repo scripts/library.sh scripts/caller.sh scripts/solo.sh
+  test-isolate-path
+  test-stub shellcheck
+  cd "$TEST_TMP/repo"
+  printf '%s\n' "$SOURCE_LIBRARY_LINE" > scripts/caller.sh
+  git commit -q -am 'caller sources the library'
+  git rm -q scripts/library.sh
+  git commit -q -m 'delete the library'
+  printf '%s\0' scripts/library.sh > "$TEST_TMP/changed"
+  # Act
+  test-capture env check=all QUALITY_GATE_ACTIVE=1 QUALITY_GATE_CHANGED_FILES="$TEST_TMP/changed" ./scripts/quality/check-shell-lint.sh
+  # Assert
+  assert-equal 0 "$TEST_STATUS" "$EXIT_STATUS_LABEL"
+  assert-equal "$(check-shell-lint-call-line -f quiet -- scripts/caller.sh)" "$(test-stub-calls shellcheck)" \
+    "only the caller of the deleted library"
+
+  return 0
+}
+
+function test-check-shell-lint-gate-lints-a-listed-untracked-script() {
+
+  # Arrange
+  quality-create-fixture-repo scripts/solo.sh
+  test-isolate-path
+  test-stub shellcheck
+  cd "$TEST_TMP/repo"
+  printf '# new\n' > scripts/new.sh
+  printf '%s\0' scripts/new.sh > "$TEST_TMP/changed"
+  # Act
+  test-capture env check=all QUALITY_GATE_ACTIVE=1 QUALITY_GATE_CHANGED_FILES="$TEST_TMP/changed" ./scripts/quality/check-shell-lint.sh
+  # Assert
+  assert-equal 0 "$TEST_STATUS" "$EXIT_STATUS_LABEL"
+  assert-equal "$(check-shell-lint-call-line -f quiet -- scripts/new.sh)" "$(test-stub-calls shellcheck)" \
+    "the new untracked script"
 
   return 0
 }
@@ -1007,7 +1050,8 @@ function test-check-shell-lint-pre-commit-and-ci-wiring() {
   assert-equal "$lint_order" "$(printf '%s\n' "$lint_hook_ids" | tr '\n' ' ')" "pre-commit lint hook order"
   assert-equal "test" "$(printf '%s\n' "$hook_ids" | tail -n 1)" "the test hook runs last"
   assert-equal "$lint_order" "$(printf '%s\n' "$workflow_jobs" | tr '\n' ' ')" "workflow lint job order"
-  assert-contains "$shell_hook" "entry: make lint-shell check=all"$'\n' "pre-commit uses all mode like the other checks"
+  assert-contains "$shell_hook" "entry: make lint-shell check=staged-changes"$'\n' "pre-commit lints staged scripts like the other checks"
+  assert-equal "" "$(grep -E 'entry: make lint-' "$pre_commit" | grep -v 'check=staged-changes$' || true)" "every pre-commit lint hook checks staged files"
   assert-contains "$shell_hook" "pass_filenames: false" "pre-commit passes no file names"
   assert-contains "$(cat "$TEST_REPO_ROOT/.github/actions/check-shell-lint/action.yaml")" "make lint-shell check=all" "composite action uses all mode"
   assert-equal "" "$jobs_with_needs" "commit-stage lint jobs run in parallel"
