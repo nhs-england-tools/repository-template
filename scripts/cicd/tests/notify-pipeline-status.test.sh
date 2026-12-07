@@ -57,6 +57,8 @@ function main() {
     test-notify-falls-back-to-job-ids-when-the-jobs-are-not-found \
     test-notify-falls-back-to-the-ref-when-the-commit-is-not-found \
     test-notify-reports-the-recovery-of-a-broken-trunk \
+    test-notify-reports-a-lower-bound-for-a-long-broken-streak \
+    test-notify-reports-a-lower-bound-when-no-earlier-success-is-visible \
     test-notify-reports-the-recovery-after-a-passing-re-run \
     test-notify-warns-when-the-previous-attempt-is-not-found \
     test-notify-reports-nothing-when-the-previous-run-passed \
@@ -205,6 +207,38 @@ function test-notify-reports-the-recovery-of-a-broken-trunk() {
   assert-file-has-line "$GITHUB_OUTPUT" "colour=good"
   assert-equal "$expected_text" "$(notify-output text)" "text"
   assert-stub-called gh "run list --repo nhs-england-tools/example --workflow cicd-1-pull-request.yaml --branch main --event push --status completed --limit 20 --json conclusion\\,number\\,url\\,createdAt"
+
+  return 0
+}
+
+function test-notify-reports-a-lower-bound-for-a-long-broken-streak() {
+
+  # Arrange
+  notify-set-up "$PASSED_NEEDS"
+  jq -n --arg url "$RUN_URL" \
+    '[range(20; 0; -1) | {conclusion: "failure", number: ., url: ($url + "/" + tostring), createdAt: "2026-11-10T11:23:00Z"}]' \
+    > "$TEST_TMP/runs.json"
+  # Act
+  notify-run GITHUB_RUN_NUMBER=21
+  # Assert
+  assert-equal 0 "$TEST_STATUS" "$EXIT_STATUS_LABEL: $TEST_STDERR"
+  assert-file-has-line "$GITHUB_OUTPUT" "status=recovered"
+  assert-file-has-line "$GITHUB_OUTPUT" "**Broken since:** at least [run 1]($RUN_URL/1) (run created 37 minutes ago)"
+
+  return 0
+}
+
+function test-notify-reports-a-lower-bound-when-no-earlier-success-is-visible() {
+
+  # Arrange
+  notify-set-up "$PASSED_NEEDS"
+  jq '[.[] | select(.conclusion != "success")]' <<< "$BROKEN_RUNS_RESPONSE" > "$TEST_TMP/runs.json"
+  # Act
+  notify-run
+  # Assert
+  assert-equal 0 "$TEST_STATUS" "$EXIT_STATUS_LABEL: $TEST_STDERR"
+  assert-file-has-line "$GITHUB_OUTPUT" "status=recovered"
+  assert-file-has-line "$GITHUB_OUTPUT" "**Broken since:** at least [run 7]($RUN_URL/70) (run created 37 minutes ago)"
 
   return 0
 }

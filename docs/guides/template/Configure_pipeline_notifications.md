@@ -49,6 +49,12 @@ Failed lookups or the limited recent-run window can affect this decision. See
 the
 [contributor response policy](../../../.github/CONTRIBUTING.md#when-main-is-broken-).
 
+Recovery tracking checks the 20 most recent completed runs. If no earlier
+success is visible, the recovery message identifies the oldest visible failure
+as a lower bound and shows when that run was created. Cancelled runs count
+towards the limit, so a window containing only cancelled runs can hide an
+earlier failure and prevent a recovery notification.
+
 ### How it is implemented
 
 Each pipeline calls the reusable

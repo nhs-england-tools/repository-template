@@ -216,9 +216,10 @@ function notify-previous-runs() {
 }
 
 # Set a variable to the first broken run of the streak this run ends,
-# {number, url, minutes}, or to 'null' when the last finished run before this
-# one was green. The earlier attempt of a re-run counts as the run before, and
-# a cancelled run is skipped.
+# {number, url, minutes, lower_bound}, or to 'null' when the last finished run
+# before this one was green. The earlier attempt of a re-run counts as the run
+# before, and a cancelled run is skipped. 'lower_bound' is true when no earlier
+# success is visible.
 # Arguments:
 #   $1=[name of the variable to set]
 #   $2=[finished runs from notify-previous-runs]
@@ -243,8 +244,9 @@ function notify-broken-since() {
       | map(select(.conclusion == "success" or (.conclusion as $c | $broken | index($c))))
       | (map(.conclusion == "success") | index(true) // length) as $streak
       | if $streak == 0 then null
-        else .[$streak - 1]
-          | {number, url, minutes: (($now - (.createdAt | fromdateiso8601)) / 60 | floor)}
+        else ($streak == length) as $lower_bound
+          | .[$streak - 1]
+          | {number, url, minutes: (($now - (.createdAt | fromdateiso8601)) / 60 | floor), lower_bound: $lower_bound}
         end'
   )" || return "$?"
 

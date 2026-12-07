@@ -6,7 +6,8 @@
 #   $workflow, $event, $actor, $attempt  shown as facts
 #   $failed_jobs    [{name, url}], url is null when not known
 #   $commit         {sha, url, subject}, url is null when not known
-#   $broken_since   {number, url, minutes}, the first broken run of the streak
+#   $broken_since   {number, url, minutes, lower_bound}, the first visible
+#                   broken run of the streak and whether its start is unknown
 #   $details        'Label: value' lines, one per line
 #   $success_title, $success_text, $success_link  the message of a success
 # Output: {title, colour, text, facts, link, link_title, summary}. The text is
@@ -90,7 +91,12 @@ def commit_line:
       elif $status == "recovered" then
         [
           "**Pipeline is green again.** Merging can resume.",
-          "**Broken for:** \($broken_since.minutes | duration), since \(link("run \($broken_since.number)"; $broken_since.url // ($repository_url + "/actions/runs/\($broken_since.number)")))",
+          (link("run \($broken_since.number)"; $broken_since.url // ($repository_url + "/actions/runs/\($broken_since.number)"))) as $broken_run
+          | if $broken_since.lower_bound then
+              "**Broken since:** at least \($broken_run) (run created \($broken_since.minutes | duration) ago)"
+            else
+              "**Broken for:** \($broken_since.minutes | duration), since \($broken_run)"
+            end,
           "**Fixed by:** \($commit | commit_line)"
         ]
       else
