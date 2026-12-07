@@ -344,7 +344,7 @@ function test-quality-resolve-base-stops-waiting-for-a-slow-gh() {
   local base_commit start_us elapsed_us
   base_commit="$(quality-test-create-repo)"
   test-isolate-path
-  test-stub gh 'sleep 5; printf "OPEN v2\n"'
+  test-stub gh 'exec sleep 30'
   cd "$TEST_TMP/repo"
   # Act
   # Strip the locale's decimal separator to get whole microseconds
@@ -352,7 +352,7 @@ function test-quality-resolve-base-stops-waiting-for-a-slow-gh() {
   QUALITY_GH_TIMEOUT=1 test-capture quality-test-resolve-base
   elapsed_us=$((${EPOCHREALTIME//[!0-9]/} - start_us))
   # Assert
-  assert-equal 0 "$((elapsed_us >= 5000000))" "waited less than the slow GitHub CLI call"
+  assert-equal 0 "$((elapsed_us >= 20000000))" "waited less than the slow GitHub CLI call"
   assert-equal 0 "$TEST_STATUS" "$EXIT_STATUS_LABEL"
   assert-equal "origin/main $base_commit" "$TEST_STDOUT" "$DEFAULT_BASE_LABEL"
   assert-contains "$TEST_STDERR" "NOTICE: GitHub CLI did not answer within 1s, so the default branch is used."
