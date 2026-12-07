@@ -1,6 +1,6 @@
 name: "🚀 CI/CD deploy"
 
-# Deploy the commit identified by a protected release tag on manual request.
+# Deploy the commit identified by a manually selected tag.
 # Report the deployment outcome to the team.
 
 on:

@@ -73,12 +73,22 @@ fails. It never moves or deletes a tag or a release. The two release steps get
 [cicd-3-deploy.yaml](../../../.github/workflows/cicd-3-deploy.yaml) requires a
 `tag` input with no default. It rejects `latest`, checks the value with
 `git check-ref-format` and checks out `refs/tags/<tag>` instead of the default
-branch. A valid ref name does not prove that the tag exists or that it cannot
-move. Protect release tags and restrict who can run the deploy workflow in the
-repository settings. Only one deployment runs at a time, and a running
-deployment is never cancelled. At most one more waits behind it. When another
-deployment starts, GitHub cancels the one that is waiting and queues the new
-one.
+branch. A valid ref name does not prove that the tag exists, belongs to a
+published release or cannot move. The workflow does not use a protected
+environment or enforce release eligibility.
+
+Before implementing a real deployment, configure and verify the project's
+deployment controls. Protect release tags against changes and deletion, define
+which releases may be deployed, and restrict who can run the workflow. Use a
+protected environment with approval and appropriately scoped deployment
+credentials, and make the deploy job reference it. Create and configure the
+environment first. GitHub can otherwise create it without protection rules.
+GitHub environment branch and tag rules apply to the workflow run's ref, not the
+separate `tag` input. Validate the selected tag before running its code.
+
+Only one deployment runs at a time, and a running deployment is never cancelled.
+At most one more waits behind it. When another deployment starts, GitHub cancels
+the one that is waiting and queues the new one.
 
 The build, publish, deploy and acceptance steps are template placeholders.
 Implement and review them before relying on them.
