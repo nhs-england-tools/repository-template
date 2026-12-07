@@ -2886,8 +2886,9 @@ function test-quality-gate-reports-gates-the-time-budget-did-not-allow() {
 
   # Arrange
   gate-create-repo
-  gate-make 'if [[ "${*: -1}" == lint ]]; then printf prerequisite > "${QUALITY_GATE_RESULT_FILE:-$TEST_TMP/unclaimed}"; echo "PREREQUISITE: unavailable"; sleep 30; fi'
-  export QUALITY_GATE_BUDGET=4
+  gate-make 'if [[ "${*: -1}" == lint ]]; then printf prerequisite > "$QUALITY_GATE_RESULT_FILE"; echo "PREREQUISITE: unavailable"; sleep 30; fi'
+  # Leave startup headroom while keeping the budget below lint's 30s timeout.
+  export QUALITY_GATE_BUDGET=10
   # Act
   # Without a baseline every gate runs, which skips a prompt on this slow test
   test-capture gate-send "$(gate-stop-json)"
@@ -2900,6 +2901,7 @@ function test-quality-gate-reports-gates-the-time-budget-did-not-allow() {
   assert-contains "$TEST_STDOUT" "$LINT_LOG_FILENAME"
   assert-contains "$TEST_STDOUT" "make test"
   assert-not-contains "$TEST_STDOUT" "$DECISION_KEY"
+  assert-contains "$(< ".git/quality-gate/logs/$SESSION/$LINT_LOG_FILENAME")" "PREREQUISITE: unavailable"
   assert-equal incomplete "$(jq -r "$FIRST_GATE_STATE_FILTER" .git/quality-gate/last-run.json)" "budget overrides explicit prerequisite"
   assert-equal not-run "$(jq -r "$SECOND_GATE_STATE_FILTER" .git/quality-gate/last-run.json)" "exhausted budget"
 
