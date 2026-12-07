@@ -104,7 +104,7 @@ function main() {
 function load-template-inventory() {
 
   local roots_name="$1"
-  local manifest=scripts/config/template-tests.yaml tmp tool rc=0
+  local manifest=scripts/config/template-tests.yaml tmp tool tool_output rc=0
   # Passed by name to validate-template-inventory.
   local -a inventory=() # NOSONAR
   if [[ ! -f "$manifest" || ! -r "$manifest" ]]; then
@@ -112,8 +112,10 @@ function load-template-inventory() {
     return 1
   fi
   for tool in yq jq; do
-    if ! command -v "$tool" > /dev/null 2>&1 || ! "$tool" --version > /dev/null 2>&1; then
+    tool_output=""
+    if ! command -v "$tool" > /dev/null 2>&1 || ! tool_output="$("$tool" --version 2>&1)"; then
       printf 'PREREQUISITE: %s is unavailable. Check with: %s --version\n' "$tool" "$tool" >&2
+      if [[ -n "$tool_output" ]]; then printf '%s\n' "$tool_output" >&2; fi
       return 77
     fi
   done

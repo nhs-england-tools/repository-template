@@ -43,6 +43,7 @@ function main() {
     test-runner-reports-missing-manifest-before-missing-tools \
     test-runner-excludes-selection-variables-from-suites \
     test-runner-reports-missing-owner-tools \
+    test-runner-reports-unusable-owner-tool-diagnostics \
     test-runner-rejects-failed-inventory-extraction \
     test-runner-normalises-directory-selection \
     test-runner-keeps-ownership-for-other-directory-casing \
@@ -303,6 +304,30 @@ function test-runner-reports-missing-owner-tools() {
   run-runner-in-tree
   assert-equal 0 "$TEST_STATUS" "$EXIT_STATUS_LABEL"
   assert-contains "$TEST_STDOUT" "direct-ran"
+
+  return 0
+}
+
+function test-runner-reports-unusable-owner-tool-diagnostics() {
+
+  # Arrange
+  write-fixture scripts/example/tests/unit.test.sh "$PASSING_SUITE_BODY"
+  write-fixture scripts/example/tests/integration.slow.test.sh "$PASSING_SUITE_BODY"
+  write-template-manifest
+  test-isolate-path
+  test-stub yq 'echo "mise version 2026.11.10 is required, but you are using 2026.11.9" >&2; exit 1'
+  export QUALITY_GATE_RESULT_FILE="$TEST_TMP/result"
+  # Act and assert
+  run-runner-in-tree TEST_OWNER=template
+  assert-equal 77 "$TEST_STATUS" "$EXIT_STATUS_LABEL"
+  assert-equal prerequisite "$(< "$QUALITY_GATE_RESULT_FILE")" "verdict"
+  assert-contains "$TEST_STDERR" "mise version 2026.11.10 is required, but you are using 2026.11.9"
+  test-stub yq 'echo "yq available"'
+  test-stub jq 'echo "jq startup failed" >&2; exit 1'
+  run-runner-in-tree TEST_OWNER=template
+  assert-equal 77 "$TEST_STATUS" "$EXIT_STATUS_LABEL"
+  assert-equal prerequisite "$(< "$QUALITY_GATE_RESULT_FILE")" "verdict"
+  assert-contains "$TEST_STDERR" "jq startup failed"
 
   return 0
 }

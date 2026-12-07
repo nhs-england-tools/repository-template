@@ -273,9 +273,12 @@ does not prove that the intended suite ran. Check its owner, tier and directory
 filters, or invoke the suite directly.
 
 Owner-filtered runs need `yq` and `jq` to validate the complete inventory.
-Missing tools are unavailable prerequisites. Invalid or stale inventories fail
-before any suite starts. Discovery excludes ignored and deleted files and does
-not descend into nested Git repositories unless `dir` points inside one.
+Missing or unusable tools are unavailable prerequisites. The runner reports the
+tool's diagnostic when it cannot start. If mise reports that its version is too
+old, follow [Update Dependencies](./Update_Dependencies.md#mise-tools). Invalid
+or stale inventories fail before any suite starts. Discovery excludes ignored
+and deleted files and does not descend into nested Git repositories unless `dir`
+points inside one.
 
 The suite runner starts all selected suites in parallel, then prints their
 output in a stable order and a summary of passed, failed and unavailable suites.
