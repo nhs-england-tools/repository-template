@@ -67,6 +67,12 @@ function main() {
     test-notify-reports-a-broken-trunk-when-the-previous-runs-are-not-found \
     test-notify-reports-nothing-when-a-newer-run-has-finished \
     test-notify-ignores-a-newer-run-that-was-cancelled \
+    test-notify-reports-a-passing-run-while-newer-runs-are-active \
+    test-notify-reports-recovery-when-no-newer-run-is-active \
+    test-notify-suppresses-recovery-when-newer-run-finishes-during-lookup \
+    test-notify-does-not-report-recovery-when-active-lookup-fails \
+    test-notify-does-not-report-recovery-when-run-list-is-incomplete \
+    test-notify-does-not-wait-to-report-failure \
     test-notify-checks-recovery-only-when-stopping-the-line \
     test-notify-cleans-text-the-pipeline-does-not-control \
     test-notify-shows-the-attempt-of-a-re-run \
@@ -365,6 +371,113 @@ function test-notify-ignores-a-newer-run-that-was-cancelled() {
   return 0
 }
 
+function test-notify-reports-a-passing-run-while-newer-runs-are-active() {
+
+  local run_status
+  for run_status in queued in_progress waiting; do
+    # Arrange
+    notify-set-up "$PASSED_NEEDS"
+    printf '%s\n' "$BROKEN_RUNS_RESPONSE" > "$TEST_TMP/runs.json"
+    printf '[{"number":11,"status":"%s"}]\n' "$run_status" > "$TEST_TMP/active.json"
+    test-stub sleep 'exit 1'
+    # Act
+    notify-run
+    # Assert
+    assert-equal 0 "$TEST_STATUS" "$EXIT_STATUS_LABEL: $TEST_STDERR"
+    assert-file-has-line "$GITHUB_OUTPUT" "status=pending"
+    assert-file-has-line "$GITHUB_OUTPUT" "title=🟡 RUN PASSED"
+    assert-file-has-line "$GITHUB_OUTPUT" "colour=warning"
+    assert-file-has-line "$GITHUB_OUTPUT" "**This run passed, but a newer run has not finished.** Do not resume merging yet."
+    assert-file-has-line "$GITHUB_OUTPUT" "destination=alerts"
+    assert-stub-not-called sleep
+  done
+
+  return 0
+}
+
+function test-notify-reports-recovery-when-no-newer-run-is-active() {
+
+  # Arrange
+  notify-set-up "$PASSED_NEEDS"
+  jq -n --arg url "$RUN_URL" --argjson broken "$BROKEN_RUNS_RESPONSE" \
+    '[{number: 11, conclusion: "cancelled", url: ($url + "/110"), createdAt: "2026-11-10T11:58:00Z"}] + $broken' \
+    > "$TEST_TMP/runs.json"
+  printf '[{"number":11,"status":"completed","conclusion":"cancelled"},{"number":9,"status":"in_progress"}]\n' > "$TEST_TMP/active.json"
+  # Act
+  notify-run
+  # Assert
+  assert-equal 0 "$TEST_STATUS" "$EXIT_STATUS_LABEL: $TEST_STDERR"
+  assert-file-has-line "$GITHUB_OUTPUT" "status=recovered"
+
+  return 0
+}
+
+function test-notify-suppresses-recovery-when-newer-run-finishes-during-lookup() {
+
+  local conclusion
+  for conclusion in success failure; do
+    # Arrange
+    notify-set-up "$PASSED_NEEDS"
+    printf '%s\n' "$BROKEN_RUNS_RESPONSE" > "$TEST_TMP/runs.json"
+    printf '[{"number":11,"status":"completed","conclusion":"%s"}]\n' "$conclusion" > "$TEST_TMP/active.json"
+    # Act
+    notify-run
+    # Assert
+    assert-equal 0 "$TEST_STATUS" "$EXIT_STATUS_LABEL: $TEST_STDERR"
+    assert-equal "$STATUS_NONE_OUTPUT" "$(cat "$GITHUB_OUTPUT")" "$OUTPUTS_LABEL"
+  done
+
+  return 0
+}
+
+function test-notify-does-not-report-recovery-when-active-lookup-fails() {
+
+  # Arrange
+  notify-set-up "$PASSED_NEEDS"
+  printf '%s\n' "$BROKEN_RUNS_RESPONSE" > "$TEST_TMP/runs.json"
+  rm "$TEST_TMP/active.json"
+  # Act
+  notify-run
+  # Assert
+  assert-equal 0 "$TEST_STATUS" "$EXIT_STATUS_LABEL: $TEST_STDERR"
+  assert-equal "$STATUS_NONE_OUTPUT" "$(cat "$GITHUB_OUTPUT")" "$OUTPUTS_LABEL"
+  assert-contains "$TEST_STDERR" "Could not check newer runs" "$WARNING_LABEL"
+
+  return 0
+}
+
+function test-notify-does-not-report-recovery-when-run-list-is-incomplete() {
+
+  # Arrange
+  notify-set-up "$PASSED_NEEDS"
+  printf '%s\n' "$BROKEN_RUNS_RESPONSE" > "$TEST_TMP/runs.json"
+  jq -n '[range(110; 10; -1) | {number: ., status: "completed"}]' > "$TEST_TMP/active.json"
+  # Act
+  notify-run
+  # Assert
+  assert-equal 0 "$TEST_STATUS" "$EXIT_STATUS_LABEL: $TEST_STDERR"
+  assert-equal "$STATUS_NONE_OUTPUT" "$(cat "$GITHUB_OUTPUT")" "$OUTPUTS_LABEL"
+  assert-contains "$TEST_STDERR" "the run list is incomplete" "$WARNING_LABEL"
+
+  return 0
+}
+
+function test-notify-does-not-wait-to-report-failure() {
+
+  # Arrange
+  notify-set-up "$FAILED_NEEDS"
+  printf '[{"number":11,"status":"in_progress"}]\n' > "$TEST_TMP/active.json"
+  test-stub sleep
+  # Act
+  notify-run
+  # Assert
+  assert-equal 0 "$TEST_STATUS" "$EXIT_STATUS_LABEL: $TEST_STDERR"
+  assert-file-has-line "$GITHUB_OUTPUT" "$STATUS_FAILURE_OUTPUT"
+  assert-stub-not-called sleep
+
+  return 0
+}
+
 function test-notify-checks-recovery-only-when-stopping-the-line() {
 
   # Arrange
@@ -641,12 +754,14 @@ function notify-set-up() {
   printf '%s\n' "$JOBS_RESPONSE" > "$TEST_TMP/jobs.json"
   printf '%s\n' "$COMMIT_RESPONSE" > "$TEST_TMP/commit.json"
   printf '%s\n' "$PASSED_RUNS_RESPONSE" > "$TEST_TMP/runs.json"
+  printf '[]\n' > "$TEST_TMP/active.json"
   # shellcheck disable=SC2016
   test-stub gh 'case "$*" in
   "api --paginate "*/jobs\?per_page=100) cat "$TEST_TMP/jobs.json" ;;
   "api "*/attempts/*) cat "$TEST_TMP/attempt.json" ;;
   "api "*/commits/*) cat "$TEST_TMP/commit.json" ;;
-  "run list "*) cat "$TEST_TMP/runs.json" ;;
+  "run list "*" --status completed "*) cat "$TEST_TMP/runs.json" ;;
+  "run list "*) cat "$TEST_TMP/active.json" ;;
   *) exit 1 ;;
 esac'
   test-stub date "echo $now"

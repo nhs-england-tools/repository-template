@@ -1,6 +1,6 @@
 # Render the Microsoft Teams message for a pipeline status, run by
 # ./scripts/cicd/notify-pipeline-status.sh with 'jq -n' and these variables:
-#   $status         'failure', 'recovered' or 'success'
+#   $status         'failure', 'pending', 'recovered' or 'success'
 #   $stop_the_line  true when the run guards the trunk
 #   $repository, $server_url, $run_id  the GitHub Actions run
 #   $workflow, $event, $actor, $attempt  shown as facts
@@ -79,11 +79,12 @@ def commit_line:
     title: (
       if $status == "success" then "🟢 \($success_title | clean)"
       elif $status == "recovered" then "🟢 RECOVERED"
+      elif $status == "pending" then "🟡 RUN PASSED"
       elif $stop_the_line then "🔴 PIPELINE BROKEN"
       else "🔴 FAILED"
       end
     ),
-    colour: (if $status == "failure" then "attention" else "good" end),
+    colour: (if $status == "failure" then "attention" elif $status == "pending" then "warning" else "good" end),
     text: (
       if $status == "success" then
         ($success_text | clean(300) | if . != "" then [.] else [] end)
@@ -98,6 +99,11 @@ def commit_line:
               "**Broken for:** \($broken_since.minutes | duration), since \($broken_run)"
             end,
           "**Fixed by:** \($commit | commit_line)"
+        ]
+      elif $status == "pending" then
+        [
+          "**This run passed, but a newer run has not finished.** Do not resume merging yet.",
+          "**Commit:** \($commit | commit_line)"
         ]
       else
         [

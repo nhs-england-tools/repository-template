@@ -45,10 +45,12 @@ set -euo pipefail
 #      'status', 'title', 'colour', 'text', 'facts', 'link', 'link_title',
 #      'commit', 'destination' and 'webhook_configured' outputs to GITHUB_OUTPUT
 #      and the message to GITHUB_STEP_SUMMARY. 'status' is 'none', 'failure',
-#      'recovered' or 'success'. 'destination' is 'alerts' or 'updates' when a
-#      webhook is configured, otherwise it is empty.
+#      'pending', 'recovered' or 'success'. 'destination' is 'alerts' or
+#      'updates' when a webhook is configured, otherwise it is empty.
 #   2) With STOP_THE_LINE=true, only the newest finished run reports the state
-#      of the branch, and a cancelled run is neither broken nor green.
+#      of the branch, and a cancelled run is neither broken nor green. When a
+#      newer run is active, a passing run reports that recovery is not
+#      confirmed.
 #   3) The GitHub CLI needs GH_TOKEN with 'actions: read' and 'contents: read'.
 #      When a lookup fails, the message has less detail and the script prints a
 #      warning annotation, so the team is still told.
@@ -71,7 +73,7 @@ function main() {
   cd "$(git rev-parse --show-toplevel)"
 
   local needs="${NEEDS:-}" commit_ref="${COMMIT_REF:-}" unsafe_ref
-  local stop_the_line=false status=none name runs=null newer
+  local stop_the_line=false status=none name runs=null newer active
   local failed_jobs='[]' broken_since=null commit message
 
   for name in GITHUB_REPOSITORY GITHUB_RUN_ID GITHUB_RUN_NUMBER GITHUB_RUN_ATTEMPT GITHUB_SHA \
@@ -105,12 +107,7 @@ function main() {
   fi
   if [[ "$stop_the_line" == true ]]; then
     notify-previous-runs runs || return "$?"
-    newer="$(
-      jq -r --argjson number "$GITHUB_RUN_NUMBER" --argjson broken "$NOTIFY_BROKEN_RUN_CONCLUSIONS" '
-        (. // [])
-        | map(select(.number > $number and (.conclusion == "success" or (.conclusion as $c | $broken | index($c)))))
-        | first | .number // empty' <<< "$runs"
-    )" || return "$?"
+    notify-newer-finished newer "$runs" || return "$?"
     if [[ -n "$newer" ]]; then
       echo "status=none" >> "$GITHUB_OUTPUT"
       echo "Run $newer has already reported the state of $GITHUB_REF_NAME, so no notification is needed"
@@ -118,7 +115,14 @@ function main() {
     fi
     if [[ "$status" != failure ]]; then
       notify-broken-since broken_since "$runs" || return "$?"
-      [[ "$broken_since" == null ]] || status=recovered
+      if [[ "$broken_since" != null ]]; then
+        notify-newer-active active || return "$?"
+        case "$active" in
+          true) status=pending ;;
+          false) status=recovered ;;
+          *) status=none ;;
+        esac
+      fi
     fi
   fi
   if [[ "$status" == none ]]; then
@@ -156,6 +160,61 @@ function main() {
 }
 
 # ==============================================================================
+
+# Set a variable to the number of a newer finished success or failure, if any.
+# Arguments:
+#   $1=[name of the variable to set]
+#   $2=[finished runs from notify-previous-runs]
+# shellcheck disable=SC2034
+function notify-newer-finished() {
+
+  local -n newer_out="$1" || return "$?"
+  local runs="$2"
+  newer_out="$(
+    jq -r --argjson number "$GITHUB_RUN_NUMBER" --argjson broken "$NOTIFY_BROKEN_RUN_CONCLUSIONS" '
+      (. // [])
+      | map(select(.number > $number and (.conclusion == "success" or (.conclusion as $c | $broken | index($c)))))
+      | first | .number // empty' <<< "$runs"
+  )" || return "$?"
+
+  return 0
+}
+
+# Check for newer runs, or warn when they cannot be checked.
+# Arguments:
+#   $1=[name of the variable to set to true, false, superseded or unknown]
+# shellcheck disable=SC2034
+function notify-newer-active() {
+
+  local -n active_out="$1" || return "$?"
+  local workflow_file="${GITHUB_WORKFLOW_REF%%@*}" list pending
+  workflow_file="${workflow_file##*/}"
+  active_out=unknown
+  if ! list="$(gh run list --repo "$GITHUB_REPOSITORY" --workflow "$workflow_file" \
+    --branch "$GITHUB_REF_NAME" --event "$GITHUB_EVENT_NAME" \
+    --limit 100 --json number,status,conclusion)" ||
+    ! jq -e 'type == "array" and all(.[]; (.number | type == "number") and (.status | type == "string"))' \
+      <<< "$list" > /dev/null 2>&1; then
+    print-diagnostic warning "Could not check newer runs: recovery will not be reported" || return "$?"
+    return 0
+  fi
+  pending="$(jq -r --argjson number "$GITHUB_RUN_NUMBER" \
+    '[.[] | select(.number > $number and .status != "completed")] | length' <<< "$list")" || return "$?"
+  if jq -e --argjson number "$GITHUB_RUN_NUMBER" --argjson broken "$NOTIFY_BROKEN_RUN_CONCLUSIONS" \
+    'any(.[]; .number > $number and .status == "completed" and
+      (.conclusion == "success" or (.conclusion as $c | $broken | index($c))))' <<< "$list" > /dev/null; then
+    active_out=superseded
+  elif [[ "$pending" -gt 0 ]]; then
+    active_out=true
+  elif jq -e --argjson number "$GITHUB_RUN_NUMBER" \
+    'length == 100 and all(.[]; .number > $number)' <<< "$list" > /dev/null; then
+    print-diagnostic warning "Could not check newer runs: the run list is incomplete, so recovery will not be reported" || return "$?"
+  else
+    active_out=false
+  fi
+
+  return 0
+}
 
 # Set a variable to the JSON list of the run's failed jobs, [{name, url}]. Fall
 # back to the IDs of the failed needs, without links, when the GitHub API does

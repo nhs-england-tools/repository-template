@@ -55,6 +55,13 @@ as a lower bound and shows when that run was created. Cancelled runs count
 towards the limit, so a window containing only cancelled runs can hide an
 earlier failure and prevent a recovery notification.
 
+Before announcing recovery, a run checks for newer unfinished runs on `main`. If
+one is active, it reports that this run passed but does not say merging can
+resume. A later success or cancellation may not produce a recovery notice, so
+check the latest run before resuming. If the lookup fails or its results are
+incomplete, recovery is not announced. The check is a snapshot, so a new run may
+start after it.
+
 ### How it is implemented
 
 Each pipeline calls the reusable
