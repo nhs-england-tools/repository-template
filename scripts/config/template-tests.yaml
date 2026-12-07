@@ -2,6 +2,7 @@
 roots:
   - path: scripts/cicd
     suites:
+      - scripts/cicd/tests/create-release.test.sh
       - scripts/cicd/tests/github-actions.lib.test.sh
       - scripts/cicd/tests/lifecycle-workflows.test.sh
       - scripts/cicd/tests/notify-pipeline-status.test.sh

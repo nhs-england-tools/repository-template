@@ -144,11 +144,22 @@ Make these changes on a branch for the initial setup pull request:
     Variables**, add the repository variable `ENABLE_GITHUB_RELEASES` and set
     its value to `true`. Check whether an organisation variable of the same name
     is already available to the repository. When enabled, each pull request
-    merged into `main` creates a release and runs `make publish`. Tailor the
-    publishing placeholder before relying on it. Direct pushes to `main` do not
-    create releases. To disable publishing again, remove the variable or set it
-    to `false`, taking any organisation variable into account. When publishing
-    is disabled, the manual deploy workflow still requires an existing tag.
+    merged into `main` gets a GitHub release. Tailor the publishing placeholder
+    before relying on it. The workflow creates a draft release at the merge
+    commit, runs `make publish`, then makes the release public. The tag only
+    exists once the release is public, so `make publish` must not rely on it. A
+    rerun resumes the draft, or skips publishing and the success notification
+    when the release is already public. Make `make publish` safe to run again
+    after a failed attempt. GitHub picks the Latest release by commit date, so
+    an older merge published by a late rerun does not become Latest. The release
+    version resolves `VERSION` using the merge time and appends
+    `-<pull request number>`, so reruns use the same tag. With a SemVer
+    `VERSION` such as `1.2.3`, the tag `1.2.3-205` is a SemVer pre-release that
+    sorts before `1.2.3`, so prefer the default date-based `VERSION` for these
+    releases. Direct pushes to `main` do not create releases. To disable
+    publishing again, remove the variable or set it to `false`, taking any
+    organisation variable into account. When publishing is disabled, the manual
+    deploy workflow still requires an existing tag.
 
 You are ready to verify when the setup branch contains the project's updated
 documentation, policies, Make targets and dependency decisions, and the required

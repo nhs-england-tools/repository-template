@@ -57,20 +57,25 @@ Every [workflow](../../../.github/workflows/) sets `permissions: {}`, so each
 job starts with no `GITHUB_TOKEN` permissions and declares the ones it needs.
 Most jobs need only `contents: read`. The `publish` job has the sole approved
 `contents: write` grant. It checks out the merged commit, installs tools and
-runs `make publish` alongside release creation. Review added publishing code
-because it runs in a write-enabled job.
+runs `make publish` between drafting and publishing the release. Review added
+publishing code because it runs in a write-enabled job.
 
 ### Publish and deploy
 
-[cicd-2-publish.yaml](../../../.github/workflows/cicd-2-publish.yaml) runs
-`gh release create` with `--repo "$GITHUB_REPOSITORY"` when publishing is
+[cicd-2-publish.yaml](../../../.github/workflows/cicd-2-publish.yaml) calls
+[create-release.sh](../../../scripts/cicd/create-release.sh) when publishing is
 [enabled](Set_up_a_new_repository.md#tailor-the-repository-). It is disabled by
-default. [cicd-3-deploy.yaml](../../../.github/workflows/cicd-3-deploy.yaml)
-requires a `tag` input with no default. It rejects `latest`, checks the value
-with `git check-ref-format` and checks out `refs/tags/<tag>` instead of the
-default branch. A valid ref name does not prove that the tag exists or that it
-cannot move. Protect release tags and restrict who can run the deploy workflow
-in the repository settings. Only one deployment runs at a time, and a running
+default. The script checks its inputs before calling GitHub, creates a draft
+release at the merge commit and publishes it after `make publish` succeeds. It
+stops before `make publish` runs if the tag points to another commit or a lookup
+fails. It never moves or deletes a tag or a release. The two release steps get
+`GITHUB_TOKEN` in their own environment, so `make publish` does not see it.
+[cicd-3-deploy.yaml](../../../.github/workflows/cicd-3-deploy.yaml) requires a
+`tag` input with no default. It rejects `latest`, checks the value with
+`git check-ref-format` and checks out `refs/tags/<tag>` instead of the default
+branch. A valid ref name does not prove that the tag exists or that it cannot
+move. Protect release tags and restrict who can run the deploy workflow in the
+repository settings. Only one deployment runs at a time, and a running
 deployment is never cancelled. At most one more waits behind it. When another
 deployment starts, GitHub cancels the one that is waiting and queues the new
 one.

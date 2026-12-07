@@ -316,12 +316,13 @@ for the adopting project. Implement a missing capability in the root recipe or
 add it through a module. Keep the public target name stable either way.
 
 The build stage calls `make build` in its first artefact job. The publish
-workflow calls `make publish` after creating the GitHub release. The deploy
-workflow checks out the selected tag and calls `make deploy`, with `TAG` set to
-that tag. These jobs install the pinned mise tools before calling the targets.
-Implement the project recipes and configure dependency installation, artefact
-transfer, credentials and environments where needed. The second build job
-remains an example for projects with another artefact.
+workflow calls `make publish` after creating a draft GitHub release, and makes
+the release public when it succeeds. The deploy workflow checks out the selected
+tag and calls `make deploy`, with `TAG` set to that tag. These jobs install the
+pinned mise tools before calling the targets. Implement the project recipes and
+configure dependency installation, artefact transfer, credentials and
+environments where needed. The second build job remains an example for projects
+with another artefact.
 
 | Target                  | Template default                                                  | Project or module responsibility                                              |
 | ----------------------- | ----------------------------------------------------------------- | ----------------------------------------------------------------------------- |

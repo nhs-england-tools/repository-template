@@ -48,7 +48,8 @@ build: # Build the project artefact @Build
 	# TODO: Implement the artefact build step
 
 publish: # Publish the project artefact @Release
-	# Called after release creation by .github/workflows/cicd-2-publish.yaml
+	# Called between drafting and publishing the release by
+	# .github/workflows/cicd-2-publish.yaml
 	# TODO: Implement the artefact publishing step
 
 deploy: # Deploy the project artefact to the target environment @Release

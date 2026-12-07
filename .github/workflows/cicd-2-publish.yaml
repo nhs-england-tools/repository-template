@@ -43,9 +43,18 @@ jobs:
           persist-credentials: false
       - name: "🔧 Set CI/CD variables"
         id: variables
+        env:
+          MERGED_AT: ${{ github.event.pull_request.merged_at }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
+          source scripts/cicd/github-actions.lib.sh
+          [[ "$MERGED_AT" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] \
+            && date --date="$MERGED_AT" -u +%s > /dev/null \
+            || { print-diagnostic error "Invalid pull request merge time: $MERGED_AT"; exit 1; }
+          [[ "$PR_NUMBER" =~ ^[1-9][0-9]*$ ]] \
+            || { print-diagnostic error "Invalid pull request number: $PR_NUMBER"; exit 1; }
           datetime=$(date -u +'%Y-%m-%dT%H:%M:%S%z')
-          BUILD_DATETIME=$datetime make version-create-effective-file
+          BUILD_DATETIME=$MERGED_AT make version-create-effective-file
           echo "build_datetime_london=$(TZ=Europe/London date --date=$datetime +'%Y-%m-%dT%H:%M:%S%z')" >> "$GITHUB_OUTPUT"
           echo "build_datetime=$datetime" >> "$GITHUB_OUTPUT"
           echo "build_epoch=$(date --date=$datetime -u +'%s')" >> "$GITHUB_OUTPUT"
@@ -54,8 +63,11 @@ jobs:
           echo "mise_version=$(_toml-table-entry "" min_version mise.toml)" >> "$GITHUB_OUTPUT"
           echo "nodejs_version=$(_toml-table-entry tools node mise.toml)" >> "$GITHUB_OUTPUT"
           echo "python_version=$(_toml-table-entry tools python mise.toml)" >> "$GITHUB_OUTPUT"
-          # Each merge needs its own release tag, so VERSION resolves to the second
           version="$(head -n 1 .version)"
+          [[ -n "$version" ]] || { print-diagnostic error "VERSION must not be empty"; exit 1; }
+          version="${version}-${PR_NUMBER}"
+          git check-ref-format "refs/tags/$version" \
+            || { print-diagnostic error "Invalid release version: $version"; exit 1; }
           printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
       - name: "📋 List variables"
         env:
@@ -78,6 +90,8 @@ jobs:
     timeout-minutes: 3
     needs: [metadata]
     if: github.event.pull_request.merged == true
+    outputs:
+      release_state: ${{ steps.create_release.outputs.state }}
     env:
       BUILD_DATETIME_LONDON: ${{ needs.metadata.outputs.build_datetime_london }}
       BUILD_DATETIME: ${{ needs.metadata.outputs.build_datetime }}
@@ -105,25 +119,34 @@ jobs:
         run: |
           echo "Getting the artefacts created by the build stage ..."
           # Template placeholder: connect the project's build artifact handoff.
-      - name: "🚀 Create release"
+      # A rerun resumes the draft, or skips the steps below when the release
+      # is already published.
+      - name: "🚀 Create draft release"
+        id: create_release
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VERSION: ${{ needs.metadata.outputs.version }}
-        run: |
-          gh release create "$VERSION" \
-            --repo "$GITHUB_REPOSITORY" \
-            --target "$GITHUB_SHA" \
-            --title "Release $VERSION" \
-            --notes "Release of $VERSION"
+          MERGE_SHA: ${{ github.event.pull_request.merge_commit_sha }}
+        run: ./scripts/cicd/create-release.sh draft
       - name: "📦 Publish project artefacts"
         id: publish
+        if: steps.create_release.outputs.state == 'draft'
         run: |
           make publish
       # - name: "📤 Upload release asset"
+      #   if: steps.create_release.outputs.state == 'draft'
       #   env:
       #     GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       #     VERSION: ${{ needs.metadata.outputs.version }}
       #   run: gh release upload "$VERSION" "./repository-template-$VERSION.tar.gz"
+      - name: "🏷️ Publish release"
+        id: publish_release
+        if: steps.create_release.outputs.state == 'draft'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ needs.metadata.outputs.version }}
+          MERGE_SHA: ${{ github.event.pull_request.merge_commit_sha }}
+        run: ./scripts/cicd/create-release.sh publish
 
   # Report the outcome of every job in needs, including failures.
   notify:
@@ -137,7 +160,8 @@ jobs:
     with:
       needs: ${{ toJSON(needs) }}
       details: "Version: ${{ needs.metadata.outputs.version }}"
-      success_title: "PUBLISHED: Release ${{ needs.metadata.outputs.version }}"
+      # Only the run that publishes the release announces it
+      success_title: "${{ needs.publish.outputs.release_state == 'draft' && format('PUBLISHED: Release {0}', needs.metadata.outputs.version) || '' }}"
       success_text: "Release ${{ needs.metadata.outputs.version }} is published. It holds the changes merged in pull request #${{ github.event.pull_request.number }}."
       success_link: ${{ github.server_url }}/${{ github.repository }}/releases/tag/${{ needs.metadata.outputs.version }}
     secrets:
