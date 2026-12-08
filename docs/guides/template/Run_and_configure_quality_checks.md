@@ -50,11 +50,12 @@ finding, then run again. Run an individual target for a particular finding:
 
 Adapt the root lifecycle targets for your project. `make format` currently
 formats Markdown, and `make typecheck` is a placeholder. `make test` runs the
-template and repository fast [Bash suites](Write_and_run_Bash_tests.md). Attach
-independent fast project tests to `test` and slower tests to `test-slow`.
-`make test`, `make test-slow` and `make test-all` keep going after a failure. CI
-runs `make test-all` in the test stage. `make check` runs `format`, `lint`,
-`typecheck` and `test`, in that order.
+template and repository fast [Bash suites](Write_and_run_Bash_tests.md).
+Template suites run only in the template's source repository unless
+`TEST_TEMPLATE=true`. Attach independent fast project tests to `test` and slower
+tests to `test-slow`. `make test`, `make test-slow` and `make test-all` keep
+going after a failure. CI runs `make test-all` in the test stage. `make check`
+runs `format`, `lint`, `typecheck` and `test`, in that order.
 
 The lint targets validate files without rewriting them. `make format` and
 `make check` can change files. Neither stages the results. Review `git diff`

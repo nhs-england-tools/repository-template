@@ -28,7 +28,7 @@ body:
         - label: Record applicable information governance, accessibility, security, and clinical safety requirements in the project documentation.
         - label: Resolve the documentation TODOs and verify that links and published contact routes work.
         - label: Implement the recipes for every TODO-marked target in the Makefile. Keep the existing target names.
-        - label: Extend format and lint with project checks. Attach fast tests to test and slower tests to test-slow from repository Make modules. Keep the existing formatting, checks and Bash tests.
+        - label: Extend format and lint with project checks. Attach fast tests to test and slower tests to test-slow from repository Make modules. Keep the existing formatting, checks and Bash tests. Template Bash suites are skipped outside the template's source repository unless TEST_TEMPLATE=true.
         - label: Review dependency sources, Dependabot, cooldown and update ownership using docs/guides/template/Update_Dependencies.md. Record project-specific changes.
         - label: Configure the required SonarQube Cloud integration using docs/guides/template/Configure_SonarQube_Cloud.md. Verify a pull request scan and quality gate result.
         - label: Configure notifications using docs/guides/template/Configure_pipeline_notifications.md. Record the direct webhook test and the next expected pipeline delivery in each configured channel, or an approved exception. If no pipeline card is due for a channel, record its direct webhook test and flow run history, and mark its pipeline delivery as pending. Do not create a failure, publish or deploy just to test.

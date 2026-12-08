@@ -33,6 +33,30 @@ All other folders belong to the repository without configuration. Extra suites
 inside a template root fail inventory validation. Move them to a
 repository-owned folder.
 
+Template suites test the template's own tooling, so they run automatically only
+in the template's source repository, named by `source` in the inventory. The
+runner looks for a Git remote that points at `github.com/<source>`, in HTTPS or
+SSH form. In CI, `actions/checkout` sets `origin` to the workflow's repository.
+Template contributors clone the template or add it as the `upstream` remote. In
+a repository created from the template, the template suites are skipped and
+repository suites still run. A skip prints
+`Template Bash suites skipped: <reason>` and counts no suites. The inventory is
+still validated.
+
+Set `TEST_TEMPLATE` to override the detection. `true` runs the template suites
+in any repository, for example after changing template scripts. `false` skips
+them, also in the source repository. The default is `auto`:
+
+```shell
+TEST_TEMPLATE=true make test
+make test-all TEST_TEMPLATE=true
+```
+
+The switch applies to the Make test targets and to direct runner calls with
+`TEST_OWNER=template`. A direct call without `TEST_OWNER` runs every suite. To
+keep the setting for your local runs, export it from your shell profile, for
+example `export TEST_TEMPLATE=true`.
+
 Suites ending in `.slow.test.sh` are slow. Other suites are fast. Choose the
 slow suffix when measured runtime or setup costs justify it. For example:
 
@@ -248,9 +272,11 @@ make test-all
 ```
 
 `make test` selects template and repository fast suites. `make test-slow`
-selects both owners' slow suites. `make test-all` runs both aggregates. All
-three keep going after a failure, including repository prerequisites attached to
-either aggregate. The four Bash leaves can run independently:
+selects both owners' slow suites. `make test-all` runs both aggregates. Template
+suites run only where they are [switched on](#prerequisites-and-discovery-) by
+the source repository or `TEST_TEMPLATE`. All three keep going after a failure,
+including repository prerequisites attached to either aggregate. The four Bash
+leaves can run independently:
 
 ```shell
 make --keep-going test-template-fast test-template-slow
@@ -267,10 +293,11 @@ unregistered test functions or unregistered non-Bash tests.
 
 The direct runner defaults to all owners and tiers without needing the manifest.
 Set `TEST_OWNER=template|repository` and `TEST_TIER=fast|slow` to filter it.
-`dir` intersects selection with a directory. An excluded tier is reported as
-`Other tier`, not passed. An empty repository group is normal, but `Suites: 0`
-does not prove that the intended suite ran. Check its owner, tier and directory
-filters, or invoke the suite directly.
+`TEST_TEMPLATE` takes effect only with `TEST_OWNER=template`. `dir` intersects
+selection with a directory. An excluded tier is reported as `Other tier`, not
+passed. An empty repository group is normal, but `Suites: 0` does not prove that
+the intended suite ran. Check its owner, tier and directory filters, or invoke
+the suite directly.
 
 Owner-filtered runs need `yq` and `jq` to validate the complete inventory.
 Missing or unusable tools are unavailable prerequisites. The runner reports the

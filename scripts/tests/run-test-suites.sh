@@ -18,6 +18,10 @@ set -euo pipefail
 #                 # 'scripts'
 #   TEST_OWNER=all|template|repository  # Owner to run, default is 'all'
 #   TEST_TIER=all|fast|slow             # Tier to run, default is 'all'
+#   TEST_TEMPLATE=auto|true|false       # Run template suites when
+#                 # TEST_OWNER=template, default is 'auto', which runs them
+#                 # only when a Git remote points at the template's source
+#                 # repository
 #   QUALITY_GATE_RESULT_FILE=path
 #                 # Optional absolute private verdict path supplied by the hook
 #   VERBOSE=true  # Show all the executed commands, default is 'false'
@@ -40,6 +44,7 @@ function main() {
   cd -P "$(git rev-parse --show-toplevel)" || return 1
 
   local dir=${dir:-scripts} owner=${TEST_OWNER:-all} tier=${TEST_TIER:-all}
+  local template=${TEST_TEMPLATE:-auto} source="" reason=""
   local suite identity root suite_owner suite_tier excluded=0 rc=0
   local -a suites=() selected=() roots=()
   # shellcheck disable=SC2034 # Passed by name to suite-identity as its cache.
@@ -52,13 +57,28 @@ function main() {
     all|fast|slow) ;;
     *) print-diagnostic error "Unknown TEST_TIER '$tier'. Use all, fast or slow."; return 1 ;;
   esac
+  case "$template" in
+    auto|true|false) ;;
+    *) print-diagnostic error "Unknown TEST_TEMPLATE '$template'. Use auto, true or false."; return 1 ;;
+  esac
   if [[ "$owner" != all ]]; then
-    load-template-inventory roots || rc=$?
+    load-template-inventory roots source || rc=$?
     if [[ $rc -eq 77 ]]; then
       publish-result prerequisite || return 1
       return 77
     elif [[ $rc -ne 0 ]]; then
       return "$rc"
+    fi
+  fi
+  if [[ "$owner" == template ]]; then
+    template-suites-enabled reason "$template" "$source" || rc=$?
+    if [[ $rc -eq 1 ]]; then
+      echo "Template Bash suites skipped: $reason. Run them with: TEST_TEMPLATE=true make $(tier-target "$tier")"
+      echo "Suites: 0, Passed: 0, Failed: 0"
+      publish-result pass || return 1
+      return 0
+    elif [[ $rc -ne 0 ]]; then
+      return 1
     fi
   fi
   find-test-suites suites "$dir" || return "$?"
@@ -101,9 +121,11 @@ function main() {
 # Parse and validate the template inventory before selecting any suite.
 # Arguments:
 #   $1=[name reference of the root array]
+#   $2=[name reference of the source repository, 'owner/repository']
 function load-template-inventory() {
 
   local roots_name="$1"
+  local -n source_ref="$2"
   local manifest=scripts/config/template-tests.yaml tmp tool tool_output rc=0
   # Passed by name to validate-template-inventory.
   local -a inventory=() # NOSONAR
@@ -125,7 +147,8 @@ function load-template-inventory() {
     ! yq -o=json -I=0 '.' "$manifest" > "$tmp/json" ||
     ! jq -se '
       length == 1 and (.[0] |
-        type == "object" and (keys == ["roots"]) and
+        type == "object" and (keys == ["roots", "source"]) and
+        (.source | type == "string" and test("^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")) and
         (.roots | type == "array" and length > 0) and
         all(.roots[];
           type == "object" and (keys == ["path", "suites"]) and
@@ -136,12 +159,15 @@ function load-template-inventory() {
         ([.roots[].suites[]] | length > 0 and length == (unique | length)) and
         all(.roots[]; .path as $root | all(.suites[];
           startswith($root + "/") and endswith(".test.sh"))))' "$tmp/json" > /dev/null ||
+    ! jq -j '.source' "$tmp/json" > "$tmp/source" ||
     ! jq -j '.roots[].path | ., "\u0000"' "$tmp/json" > "$tmp/roots" ||
     ! jq -j '.roots[].suites[] | ., "\u0000"' "$tmp/json" > "$tmp/suites"; then
     print-diagnostic error "Invalid template inventory '$manifest'. Check its YAML, roots and suite entries."
     rc=1
   else
     mapfile -d '' -t "$roots_name" < "$tmp/roots"
+    # shellcheck disable=SC2034 # Writes the caller's source through a nameref.
+    source_ref="$(< "$tmp/source")"
     # shellcheck disable=SC2034 # Consumed by name below.
     mapfile -d '' -t inventory < "$tmp/suites"
     validate-template-inventory "$roots_name" inventory || rc=$?
@@ -151,6 +177,67 @@ function load-template-inventory() {
     return 1
   }
   return "$rc"
+}
+
+# Decide whether template suites run. In 'auto' mode they run only when a Git
+# remote URL of the worktree points at the source repository on GitHub, in
+# HTTPS, SSH or SCP-like form, ignoring letter case and a '.git' suffix.
+# Arguments:
+#   $1=[name reference of the reason when the suites are skipped]
+#   $2=[mode, 'auto', 'true' or 'false']
+#   $3=[source repository, 'owner/repository']
+# Returns:
+#   0 - Template suites run
+#   1 - Template suites are skipped
+#   2 - Git could not read the remotes
+function template-suites-enabled() {
+
+  local -n skip_reason="$1"
+  local mode="$2" source="${3,,}" remotes="" name url status=0
+  case "$mode" in
+    true) return 0 ;;
+    false)
+      # shellcheck disable=SC2034 # Writes the reason through a nameref.
+      skip_reason="TEST_TEMPLATE=false"
+      return 1
+      ;;
+  esac
+  # Exit status 1 means no remote is configured, which is not an error.
+  remotes="$(git config --get-regexp '^remote\..*\.url$')" || status=$?
+  if [[ $status -gt 1 ]]; then
+    print-diagnostic error "Cannot read the Git remotes to detect the template repository. Check with: git remote -v"
+    return 2
+  fi
+  while read -r name url; do
+    [[ -n "$name" ]] || continue
+    url="${url,,}"
+    url="${url%/}"
+    url="${url%.git}"
+    if [[ "$url" =~ ^https://([^@/]+@)?github\.com/(.+)$ ||
+      "$url" =~ ^ssh://git@github\.com/(.+)$ ||
+      "$url" =~ ^git@github\.com:(.+)$ ]] &&
+      [[ "${BASH_REMATCH[-1]}" == "$source" ]]; then
+      return 0
+    fi
+  done <<< "$remotes"
+  # shellcheck disable=SC2034 # Writes the caller's reason through a nameref.
+  skip_reason="no Git remote points at github.com/$3"
+
+  return 1
+}
+
+# Print the Make target that runs a tier.
+# Arguments:
+#   $1=[tier, 'fast', 'slow' or 'all']
+function tier-target() {
+
+  case "$1" in
+    fast) echo test ;;
+    slow) echo test-slow ;;
+    *) echo test-all ;;
+  esac
+
+  return 0
 }
 
 # Verify roots and compare the complete inventory with Git discovery.
@@ -319,7 +406,7 @@ function run-test-suites() {
   for suite in "${paths[@]}"; do
     # 'env' keeps the runner's own variables and the quality gate's mode out of
     # the suite and reports a suite that cannot run as 126
-    env -u dir -u suites -u TEST_OWNER -u TEST_TIER \
+    env -u dir -u suites -u TEST_OWNER -u TEST_TEMPLATE -u TEST_TIER \
       -u QUALITY_GATE_RESULT_FILE -u QUALITY_GATE_ACTIVE \
       -u QUALITY_GATE_CHANGED_FILES "$suite" > "$logs/$i.log" 2>&1 < /dev/null &
     pids+=("$!")

@@ -23,19 +23,26 @@ readonly PREREQUISITE_VERDICT='prerequisite'
 readonly EXIT_STATUS_LABEL='exit status'
 readonly MUST_NOT_RUN_OUTPUT='must-not-run'
 readonly MUST_NOT_RUN_SUITE_BODY="echo $MUST_NOT_RUN_OUTPUT"
+readonly TEMPLATE_SOURCE='nhs-england-tools/repository-template'
+readonly SKIPPED_TEMPLATE_OUTPUT='Template Bash suites skipped'
 
 function main() {
 
   cd "$(git rev-parse --show-toplevel)"
 
   # The caller's options must not reach the script under test
-  unset -v GITHUB_ACTIONS TEST_OWNER TEST_TIER
+  unset -v GITHUB_ACTIONS TEST_OWNER TEST_TEMPLATE TEST_TIER
 
   test-run-suite \
     test-runner-partitions-owners-and-tiers \
     test-runner-rejects-invalid-inventories \
     test-runner-intersects-owners-with-directory \
     test-runner-rejects-unknown-selections \
+    test-runner-skips-template-suites-without-a-source-remote \
+    test-runner-runs-template-suites-for-source-remotes \
+    test-runner-ignores-lookalike-remotes \
+    test-runner-honours-the-template-override \
+    test-runner-names-the-tier-command-when-skipping \
     test-runner-preserves-multiple-unusual-template-roots \
     test-runner-validates-template-root-shape \
     test-runner-rejects-invalid-manifest-structure \
@@ -129,6 +136,9 @@ function test-runner-rejects-invalid-inventories() {
   assert-equal 1 "$TEST_STATUS" "$EXIT_STATUS_LABEL"
   assert-contains "$TEST_STDERR" "scripts/example/tests/unlisted.test.sh"
   assert-not-contains "$TEST_STDOUT" "$MUST_NOT_RUN_OUTPUT"
+  run-runner-in-tree TEST_OWNER=template TEST_TEMPLATE=false
+  assert-equal 1 "$TEST_STATUS" "$EXIT_STATUS_LABEL"
+  assert-contains "$TEST_STDERR" "scripts/example/tests/unlisted.test.sh"
   rm "$TEST_TMP/tree/scripts/example/tests/unlisted.test.sh"
   rm "$TEST_TMP/tree/scripts/config/template-tests.yaml"
   run-runner-in-tree TEST_OWNER=repository
@@ -167,6 +177,124 @@ function test-runner-rejects-unknown-selections() {
   run-runner-in-tree TEST_TIER=unknown
   assert-equal 1 "$TEST_STATUS" "$EXIT_STATUS_LABEL"
   assert-contains "$TEST_STDERR" "TEST_TIER"
+  run-runner-in-tree TEST_TEMPLATE=maybe
+  assert-equal 1 "$TEST_STATUS" "$EXIT_STATUS_LABEL"
+  assert-contains "$TEST_STDERR" "TEST_TEMPLATE"
+
+  return 0
+}
+
+function test-runner-skips-template-suites-without-a-source-remote() {
+
+  # Arrange
+  write-fixture scripts/example/tests/unit.test.sh "$MUST_NOT_RUN_SUITE_BODY"
+  write-fixture scripts/example/tests/integration.slow.test.sh "$MUST_NOT_RUN_SUITE_BODY"
+  write-fixture scripts/release/tests/unit.test.sh 'echo repository-ran'
+  write-template-manifest
+  # Act
+  run-runner-in-tree TEST_OWNER=template TEST_TEMPLATE=auto QUALITY_GATE_RESULT_FILE="$TEST_TMP/result"
+  # Assert
+  assert-equal 0 "$TEST_STATUS" "$EXIT_STATUS_LABEL: $TEST_STDERR"
+  assert-contains "$TEST_STDOUT" "$SKIPPED_TEMPLATE_OUTPUT"
+  assert-contains "$TEST_STDOUT" "TEST_TEMPLATE=true make test"
+  assert-contains "$TEST_STDOUT" "Suites: 0, Passed: 0, Failed: 0"
+  assert-not-contains "$TEST_STDOUT" "$MUST_NOT_RUN_OUTPUT"
+  assert-equal pass "$(< "$TEST_TMP/result")" "verdict"
+  run-runner-in-tree TEST_OWNER=repository TEST_TEMPLATE=auto
+  assert-equal 0 "$TEST_STATUS" "$EXIT_STATUS_LABEL: $TEST_STDERR"
+  assert-contains "$TEST_STDOUT" "repository-ran"
+
+  return 0
+}
+
+function test-runner-runs-template-suites-for-source-remotes() {
+
+  # Arrange
+  local url
+  write-fixture scripts/example/tests/unit.test.sh 'echo template-ran'
+  write-fixture scripts/example/tests/integration.slow.test.sh "$PASSING_SUITE_BODY"
+  write-template-manifest
+  git -C "$TEST_TMP/tree" remote add origin https://example.com/project.git
+  for url in \
+    "https://github.com/$TEMPLATE_SOURCE" \
+    "https://github.com/$TEMPLATE_SOURCE.git" \
+    "https://user@github.com/$TEMPLATE_SOURCE.git" \
+    "https://github.com/$TEMPLATE_SOURCE/" \
+    "git@github.com:$TEMPLATE_SOURCE.git" \
+    "ssh://git@github.com/$TEMPLATE_SOURCE" \
+    "HTTPS://GitHub.com/NHS-England-Tools/Repository-Template.git"; do
+    git -C "$TEST_TMP/tree" remote remove upstream 2> /dev/null || :
+    git -C "$TEST_TMP/tree" remote add upstream "$url"
+    # Act
+    run-runner-in-tree TEST_OWNER=template TEST_TIER=fast TEST_TEMPLATE=auto
+    # Assert
+    assert-equal 0 "$TEST_STATUS" "$EXIT_STATUS_LABEL for $url: $TEST_STDERR"
+    assert-contains "$TEST_STDOUT" "template-ran"
+    assert-not-contains "$TEST_STDOUT" "$SKIPPED_TEMPLATE_OUTPUT"
+  done
+
+  return 0
+}
+
+function test-runner-ignores-lookalike-remotes() {
+
+  # Arrange
+  local url
+  write-fixture scripts/example/tests/unit.test.sh "$MUST_NOT_RUN_SUITE_BODY"
+  write-fixture scripts/example/tests/integration.slow.test.sh "$MUST_NOT_RUN_SUITE_BODY"
+  write-template-manifest
+  for url in \
+    "https://github.com/$TEMPLATE_SOURCE-fork.git" \
+    "https://gitlab.com/$TEMPLATE_SOURCE.git" \
+    "https://github.com/other/repository-template.git" \
+    "https://github.com.example.com/$TEMPLATE_SOURCE.git"; do
+    git -C "$TEST_TMP/tree" remote remove origin 2> /dev/null || :
+    git -C "$TEST_TMP/tree" remote add origin "$url"
+    # Act
+    run-runner-in-tree TEST_OWNER=template TEST_TEMPLATE=auto
+    # Assert
+    assert-equal 0 "$TEST_STATUS" "$EXIT_STATUS_LABEL for $url: $TEST_STDERR"
+    assert-contains "$TEST_STDOUT" "$SKIPPED_TEMPLATE_OUTPUT"
+    assert-not-contains "$TEST_STDOUT" "$MUST_NOT_RUN_OUTPUT"
+  done
+
+  return 0
+}
+
+function test-runner-honours-the-template-override() {
+
+  # Arrange
+  write-fixture scripts/example/tests/unit.test.sh 'echo template-ran'
+  write-fixture scripts/example/tests/integration.slow.test.sh "$PASSING_SUITE_BODY"
+  write-template-manifest
+  # Act and assert
+  run-runner-in-tree TEST_OWNER=template TEST_TIER=fast TEST_TEMPLATE=true
+  assert-equal 0 "$TEST_STATUS" "$EXIT_STATUS_LABEL: $TEST_STDERR"
+  assert-contains "$TEST_STDOUT" "template-ran"
+  git -C "$TEST_TMP/tree" remote add origin "https://github.com/$TEMPLATE_SOURCE.git"
+  run-runner-in-tree TEST_OWNER=template TEST_TIER=fast TEST_TEMPLATE=false
+  assert-equal 0 "$TEST_STATUS" "$EXIT_STATUS_LABEL: $TEST_STDERR"
+  assert-contains "$TEST_STDOUT" "$SKIPPED_TEMPLATE_OUTPUT"
+  assert-not-contains "$TEST_STDOUT" "template-ran"
+
+  return 0
+}
+
+function test-runner-names-the-tier-command-when-skipping() {
+
+  # Arrange
+  local tier command
+  write-fixture scripts/example/tests/unit.test.sh "$MUST_NOT_RUN_SUITE_BODY"
+  write-fixture scripts/example/tests/integration.slow.test.sh "$MUST_NOT_RUN_SUITE_BODY"
+  write-template-manifest
+  for tier in fast:test slow:test-slow all:test-all; do
+    command="${tier#*:}"
+    # Act
+    run-runner-in-tree TEST_OWNER=template TEST_TIER="${tier%%:*}" TEST_TEMPLATE=false
+    # Assert
+    assert-equal 0 "$TEST_STATUS" "$EXIT_STATUS_LABEL for ${tier%%:*}: $TEST_STDERR"
+    assert-contains "$TEST_STDOUT" "Run them with: TEST_TEMPLATE=true make $command"$'\n'
+  done
 
   return 0
 }
@@ -181,7 +309,8 @@ function test-runner-preserves-multiple-unusual-template-roots() {
   write-fixture scripts/example-other/tests/unit.test.sh 'echo repository-ran'
   mkdir -p "$TEST_TMP/tree/scripts/config"
   jq -n --arg root "$root" --arg suite "$suite" \
-    '{roots:[{path:"scripts/example",suites:["scripts/example/tests/unit.test.sh"]},{path:$root,suites:[$suite]}]}' \
+    --arg source "$TEMPLATE_SOURCE" \
+    '{source:$source,roots:[{path:"scripts/example",suites:["scripts/example/tests/unit.test.sh"]},{path:$root,suites:[$suite]}]}' \
     > "$TEST_TMP/tree/scripts/config/template-tests.yaml"
   # Act
   run-runner-in-tree TEST_OWNER=template
@@ -201,7 +330,7 @@ function test-runner-validates-template-root-shape() {
   write-fixture scripts/example/tests/integration.slow.test.sh "$MUST_NOT_RUN_SUITE_BODY"
   write-template-manifest
   ln -s example "$TEST_TMP/tree/scripts/link"
-  jq -n '{roots:[{path:"scripts/link",suites:["scripts/link/tests/unit.test.sh"]}]}' \
+  jq -n --arg source "$TEMPLATE_SOURCE" '{source:$source,roots:[{path:"scripts/link",suites:["scripts/link/tests/unit.test.sh"]}]}' \
     > "$TEST_TMP/tree/scripts/config/template-tests.yaml"
   # Act
   run-runner-in-tree TEST_OWNER=template
@@ -226,6 +355,16 @@ function test-runner-rejects-invalid-manifest-structure() {
   assert-equal 1 "$TEST_STATUS" "$EXIT_STATUS_LABEL"
   assert-contains "$TEST_STDERR" "Invalid template inventory"
   assert-not-contains "$TEST_STDOUT" "$MUST_NOT_RUN_OUTPUT"
+  printf '%s\n' '{"roots":[{"path":"scripts/example","suites":["scripts/example/tests/unit.test.sh"]}]}' \
+    > "$TEST_TMP/tree/scripts/config/template-tests.yaml"
+  run-runner-in-tree TEST_OWNER=template
+  assert-equal 1 "$TEST_STATUS" "$EXIT_STATUS_LABEL"
+  assert-contains "$TEST_STDERR" "Invalid template inventory"
+  printf '%s\n' '{"source":"nope","roots":[{"path":"scripts/example","suites":["scripts/example/tests/unit.test.sh"]}]}' \
+    > "$TEST_TMP/tree/scripts/config/template-tests.yaml"
+  run-runner-in-tree TEST_OWNER=template
+  assert-equal 1 "$TEST_STATUS" "$EXIT_STATUS_LABEL"
+  assert-contains "$TEST_STDERR" "Invalid template inventory"
 
   return 0
 }
@@ -275,14 +414,14 @@ function test-runner-reports-missing-manifest-before-missing-tools() {
 function test-runner-excludes-selection-variables-from-suites() {
 
   # Arrange
-  write-fixture scripts/example/tests/unit.test.sh 'echo "${TEST_OWNER-unset} ${TEST_TIER-unset}"'
+  write-fixture scripts/example/tests/unit.test.sh 'echo "${TEST_OWNER-unset} ${TEST_TIER-unset} ${TEST_TEMPLATE-unset}"'
   write-fixture scripts/example/tests/integration.slow.test.sh "$PASSING_SUITE_BODY"
   write-template-manifest
   # Act
   run-runner-in-tree TEST_OWNER=template TEST_TIER=fast
   # Assert
   assert-equal 0 "$TEST_STATUS" "$EXIT_STATUS_LABEL: $TEST_STDERR"
-  assert-contains "$TEST_STDOUT" "unset unset"
+  assert-contains "$TEST_STDOUT" "unset unset unset"
 
   return 0
 }
@@ -423,7 +562,7 @@ function test-runner-rejects-overlapping-roots() {
   write-fixture scripts/example/tests/unit.test.sh "$MUST_NOT_RUN_SUITE_BODY"
   mkdir -p "$TEST_TMP/tree/scripts/config"
   printf '%s\n' \
-    '{"roots":[{"path":"scripts/example","suites":["scripts/example/tests/unit.test.sh"]},{"path":"scripts/example/tests","suites":[]}]}' \
+    "{\"source\":\"$TEMPLATE_SOURCE\",\"roots\":[{\"path\":\"scripts/example\",\"suites\":[\"scripts/example/tests/unit.test.sh\"]},{\"path\":\"scripts/example/tests\",\"suites\":[]}]}" \
     > "$TEST_TMP/tree/scripts/config/template-tests.yaml"
   # Act
   run-runner-in-tree TEST_OWNER=template
@@ -1097,6 +1236,7 @@ function write-template-manifest() {
 
   mkdir -p "$TEST_TMP/tree/scripts/config"
   printf '%s\n' \
+    "source: $TEMPLATE_SOURCE" \
     'roots:' \
     '  - path: scripts/example' \
     '    suites:' \
@@ -1171,13 +1311,13 @@ function run-runner-in-tree() {
 }
 
 # Change to the fixture tree and run the runner there without an inherited
-# 'dir'.
+# 'dir'. Template suites run unless an argument sets 'TEST_TEMPLATE'.
 # Arguments:
 #   $@=[variable assignments for the runner, optional]
 function _run-runner-from-tree() {
 
   cd "$TEST_TMP/tree"
-  env -u dir "$@" "$TEST_REPO_ROOT/scripts/tests/run-test-suites.sh"
+  env -u dir TEST_TEMPLATE=true "$@" "$TEST_REPO_ROOT/scripts/tests/run-test-suites.sh"
 
   return $?
 }

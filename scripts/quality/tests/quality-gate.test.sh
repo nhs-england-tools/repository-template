@@ -51,7 +51,7 @@ function main() {
   cd "$(git rev-parse --show-toplevel)"
 
   # The caller's options must not reach the script under test
-  unset -v scope hours QUALITY_GATE_BUDGET QUALITY_GATE_ACTIVE GITHUB_ACTIONS COPILOT_AGENT_PROMPT
+  unset -v scope hours QUALITY_GATE_BUDGET QUALITY_GATE_ACTIVE GITHUB_ACTIONS COPILOT_AGENT_PROMPT TEST_TEMPLATE
 
   # The tests that wait for time limits or run many turns come first, slowest
   # first, so the short ones fill the gaps and none starts late
@@ -292,11 +292,13 @@ function gate-create-test-aggregate() {
   cp "$TEST_REPO_ROOT/scripts/tests/tests.mk" "$TEST_REPO_ROOT/scripts/tests/run-test-suites.sh" \
     "$TEST_REPO_ROOT/scripts/tests/run-gate-tests.sh" scripts/tests/
   printf '%s\n' \
+    'source: nhs-england-tools/repository-template' \
     'roots:' \
     '  - path: scripts/template' \
     '    suites:' \
     '      - scripts/template/tests/unavailable.test.sh' \
     > scripts/config/template-tests.yaml
+  git remote add origin https://github.com/nhs-england-tools/repository-template.git
   printf '%s\n' '#!/usr/bin/env bash' 'echo "PREREQUISITE: tool unavailable"' 'exit 77' \
     > scripts/template/tests/unavailable.test.sh
   printf '%s\n' '#!/usr/bin/env bash' 'exit 0' > scripts/example/tests/pass.test.sh

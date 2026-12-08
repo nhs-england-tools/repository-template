@@ -119,10 +119,12 @@ Make these changes on a branch for the initial setup pull request:
 7. Implement every TODO-marked recipe in the [Makefile](../../../Makefile)
    without renaming its targets. Extend `format` with project formatters, `lint`
    with project checks and `test` with fast project and system tests, such as
-   unit tests. Keep the existing formatting, checks and Bash tests. Attach fast
-   tests to `test` and slower tests to `test-slow` from repository Make modules.
-   Add project type checking to `typecheck`, and keep `check` running the
-   project's format, lint, type and quick-feedback test targets. Follow
+   unit tests. Keep the existing formatting, checks and Bash tests. Template
+   Bash suites are skipped outside the template's source repository unless
+   `TEST_TEMPLATE=true`. Attach fast tests to `test` and slower tests to
+   `test-slow` from repository Make modules. Add project type checking to
+   `typecheck`, and keep `check` running the project's format, lint, type and
+   quick-feedback test targets. Follow
    [Use Bash and Make](Use_Bash_and_Make.md#compose-with-root-lifecycle-targets)
    for target composition patterns. Run `make help` to inspect the available
    targets.

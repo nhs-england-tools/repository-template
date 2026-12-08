@@ -60,12 +60,14 @@ make test
 `make lint` checks file formats, Markdown formatting and links, shell scripts,
 pipeline contracts and security readiness. Secret scanning is a separate target,
 `make scan-secrets`. `make test` is the quick-feedback target for development.
-It runs fast template and repository Bash suites. Attach independent fast
-project tests to `test` and slower tests to `test-slow` from repository Make
-modules. `make test-slow` includes template suites that need a Docker daemon.
-`make test-all` attempts both tiers and CI runs it in the test stage. Extend the
-lifecycle with the project's build, type checks, security checks and other
-required quality gates.
+It runs fast template and repository Bash suites. Template suites run only in
+the template's source repository unless `TEST_TEMPLATE=true`, as
+[Write and run Bash tests](../docs/guides/template/Write_and_run_Bash_tests.md#prerequisites-and-discovery-)
+explains. Attach independent fast project tests to `test` and slower tests to
+`test-slow` from repository Make modules. `make test-slow` includes template
+suites that need a Docker daemon. `make test-all` attempts both tiers and CI
+runs it in the test stage. Extend the lifecycle with the project's build, type
+checks, security checks and other required quality gates.
 
 ## Open a pull request 🔀
 
