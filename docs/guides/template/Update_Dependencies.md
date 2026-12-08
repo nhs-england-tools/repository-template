@@ -121,6 +121,10 @@ No Make target updates the CLI or `min_version`. See the
 
 ### Docker Images
 
+Dependabot checks Dockerfiles and Docker Compose files daily for version
+updates, with a seven-day cooldown. GitHub does not support Dependabot security
+updates for Docker Compose. Review upstream security advisories separately.
+
 The `[_.docker]` table lets the scripts run the same tools in containers when
 they are not installed natively, so each image must run the same version as its
 mise tool. The `make toolchain-outdated` and `make toolchain-upgrade` targets do

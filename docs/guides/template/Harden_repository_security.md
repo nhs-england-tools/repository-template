@@ -337,9 +337,9 @@ its dependencies are benign, so review release notes and lock changes before you
 upgrade. Follow [Update Dependencies](Update_Dependencies.md) for the cooldown,
 approval and digest-refresh steps.
 
-[Dependabot](../../../.github/dependabot.yaml) proposes Docker, GitHub Actions,
-npm and uv updates after a seven-day cooldown. It does not read `mise.toml`, so
-tool and image pins are refreshed by hand.
+[Dependabot](../../../.github/dependabot.yaml) proposes Docker, Docker Compose,
+GitHub Actions, npm and uv version updates after a seven-day cooldown. It does
+not read `mise.toml`, so tool and image pins are refreshed by hand.
 
 [docker.lib.sh](../../../scripts/docker/docker.lib.sh) stops with an error when
 a helper image has no valid digest pin, instead of falling back to `latest`. It

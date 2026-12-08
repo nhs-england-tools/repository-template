@@ -8,6 +8,13 @@ updates:
       interval: "daily"
     cooldown:
       default-days: 7
+  - package-ecosystem: "docker-compose"
+    directories:
+      - "**/*"
+    schedule:
+      interval: "daily"
+    cooldown:
+      default-days: 7
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
