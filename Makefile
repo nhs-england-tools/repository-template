@@ -56,10 +56,11 @@ deploy: # Deploy the project artefact to the target environment @Release
 	# Called for the selected tag by .github/workflows/cicd-3-deploy.yaml
 	# TODO: Implement the artefact deployment step
 
-config:: # Configure development environment (main) @Configuration
+config:: # Configure development environment through multiple recipes (main) @Configuration
 	# TODO: Implement project-specific configuration steps
 
-clean:: # Clean-up project resources (main) @Operations
+clean:: # Clean project resources through multiple recipes (main) @Operations
+	echo "Running clean (main)"
 	# TODO: Implement project resources clean-up step
 
 # ==============================================================================

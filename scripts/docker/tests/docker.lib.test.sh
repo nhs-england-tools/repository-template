@@ -100,6 +100,7 @@ function main() {
     test-docker-check-test-reports-pass-and-fail \
     test-docker-push-pushes-every-version-and-latest \
     test-docker-clean-removes-images-and-files-in-dir \
+    test-docker-clean-propagates-file-removal-failure \
     test-docker-lint-runs-hadolint-on-effective-dockerfile \
     test-docker-lint-returns-hadolint-failure-in-conditional-call \
     test-docker-run-returns-container-exit-status-in-conditional-call \
@@ -1442,6 +1443,22 @@ function test-docker-clean-removes-images-and-files-in-dir() {
   assert-file-not-exists "$TEST_TMP/image/.version"
   assert-file-not-exists "$TEST_TMP/image/Dockerfile.effective"
   assert-file-not-exists "$TEST_TMP/image/Dockerfile.effective.dockerignore"
+
+  return 0
+}
+
+function test-docker-clean-propagates-file-removal-failure() {
+
+  # Arrange
+  local status=0
+  test-isolate-path
+  test-stub docker
+  function rm() { return 42; }
+  # Act
+  dir="$TEST_TMP" docker-clean || status=$?
+  unset -f rm
+  # Assert
+  assert-equal 42 "$status" "$EXIT_STATUS_LABEL"
 
   return 0
 }

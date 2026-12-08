@@ -324,31 +324,31 @@ configure dependency installation, artefact transfer, credentials and
 environments where needed. The second build job remains an example for projects
 with another artefact.
 
-| Target                  | Template default                                                  | Project or module responsibility                                              |
-| ----------------------- | ----------------------------------------------------------------- | ----------------------------------------------------------------------------- |
-| `config`                | Installs shared tools, hooks and pinned helper images.            | Add independent setup with a `config::` rule when needed.                     |
-| `env`                   | Placeholder for project environment setup.                        | Create or validate the language environment.                                  |
-| `setup`                 | Optional convenience target, not a core requirement.              | Compose `config` and `deps` for one-command onboarding.                       |
-| `deps`                  | Placeholder for project dependencies.                             | Install or synchronise locked application dependencies.                       |
-| `deps-prod`             | Optional. No core default.                                        | Install only production dependencies when they differ from development deps.  |
-| `deps-update`           | Optional. No core default.                                        | Update dependencies and their lock files explicitly.                          |
-| `format`                | Formats Markdown files.                                           | Add language formatters as prerequisites.                                     |
-| `lint`                  | Runs common file, Markdown, shell and workflow checks.            | Add language or domain linters as prerequisites.                              |
-| `typecheck`             | Placeholder for project type checking.                            | Add the selected static type checker.                                         |
-| `test`                  | Runs fast template and repository Bash suites.                    | Attach independent fast project tests as prerequisites.                       |
-| `test-slow`             | Runs slow template and repository Bash suites.                    | Attach independent slow project tests as prerequisites.                       |
-| `test-all`              | Runs both aggregates. All test aggregates keep going on failure.  | Register independent targets with `test` or `test-slow`.                      |
-| `test-quality-gate`     | Runs `test` for the Stop hook and publishes one verdict.          | Attach tests to `test`, not to this target.                                   |
-| `check`                 | Runs `format`, `lint`, `typecheck` and `test`.                    | Extend component targets. Keep ordered aggregate semantics stable.            |
-| `build`                 | Placeholder for project artefact creation.                        | Build the package, binary, image or other artefact.                           |
-| `run`                   | Optional. No core default.                                        | Run the application in the foreground for local development.                  |
-| `up` / `down`           | Optional. No core default.                                        | Start and stop an application or dependency stack.                            |
-| `start` / `stop`        | Optional. No core default.                                        | Start and stop a background service, managing only project-owned resources.   |
-| `status` / `logs`       | Optional. No core default.                                        | Inspect service state and view its logs.                                      |
-| `install` / `uninstall` | Optional when shipping an installable package or command.         | Install and safely reverse that installation.                                 |
-| `publish`               | Placeholder for publishing.                                       | Add publishing only when the project defines a release process.               |
-| `deploy`                | Placeholder for deployment.                                       | Add deployment only when the project defines an environment and release flow. |
-| `clean`                 | Previews ignored-file cleanup and removes Docker build artefacts. | Add project-owned cleanup with a `clean::` rule when needed.                  |
+| Target                  | Template default                                                 | Project or module responsibility                                              |
+| ----------------------- | ---------------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| `config`                | Installs shared tools, hooks and pinned helper images.           | Add independent setup with a `config::` rule when needed.                     |
+| `env`                   | Placeholder for project environment setup.                       | Create or validate the language environment.                                  |
+| `setup`                 | Optional convenience target, not a core requirement.             | Compose `config` and `deps` for one-command onboarding.                       |
+| `deps`                  | Placeholder for project dependencies.                            | Install or synchronise locked application dependencies.                       |
+| `deps-prod`             | Optional. No core default.                                       | Install only production dependencies when they differ from development deps.  |
+| `deps-update`           | Optional. No core default.                                       | Update dependencies and their lock files explicitly.                          |
+| `format`                | Formats Markdown files.                                          | Add language formatters as prerequisites.                                     |
+| `lint`                  | Runs common file, Markdown, shell and workflow checks.           | Add language or domain linters as prerequisites.                              |
+| `typecheck`             | Placeholder for project type checking.                           | Add the selected static type checker.                                         |
+| `test`                  | Runs fast template and repository Bash suites.                   | Attach independent fast project tests as prerequisites.                       |
+| `test-slow`             | Runs slow template and repository Bash suites.                   | Attach independent slow project tests as prerequisites.                       |
+| `test-all`              | Runs both aggregates. All test aggregates keep going on failure. | Register independent targets with `test` or `test-slow`.                      |
+| `test-quality-gate`     | Runs `test` for the Stop hook and publishes one verdict.         | Attach tests to `test`, not to this target.                                   |
+| `check`                 | Runs `format`, `lint`, `typecheck` and `test`.                   | Extend component targets. Keep ordered aggregate semantics stable.            |
+| `build`                 | Placeholder for project artefact creation.                       | Build the package, binary, image or other artefact.                           |
+| `run`                   | Optional. No core default.                                       | Run the application in the foreground for local development.                  |
+| `up` / `down`           | Optional. No core default.                                       | Start and stop an application or dependency stack.                            |
+| `start` / `stop`        | Optional. No core default.                                       | Start and stop a background service, managing only project-owned resources.   |
+| `status` / `logs`       | Optional. No core default.                                       | Inspect service state and view its logs.                                      |
+| `install` / `uninstall` | Optional when shipping an installable package or command.        | Install and safely reverse that installation.                                 |
+| `publish`               | Placeholder for publishing.                                      | Add publishing only when the project defines a release process.               |
+| `deploy`                | Placeholder for deployment.                                      | Add deployment only when the project defines an environment and release flow. |
+| `clean`                 | Previews Git and Docker cleanup.                                 | Add project-owned cleanup with a `clean::` rule when needed.                  |
 
 For an ordered aggregate such as `check`, prefer a recipe that invokes each root
 target in sequence:
@@ -474,15 +474,23 @@ operation. Attach each operation only to the lifecycle targets that require it.
 Use `config::` or `clean::` when separate modules need independent setup or
 cleanup recipes. Do not use double-colon rules as an override for a single-colon
 target. A target cannot mix `:` and `::` rules, and double-colon rules run
-separate recipes rather than merging prerequisites.
+separate recipes rather than merging prerequisites. Both `make config` and
+`make clean` run all their loaded recipes. `make help` lists each contribution.
+
+Each project-added `clean::` recipe must identify itself in its output and
+preview destructive actions unless `CONFIRM` enables them. Make does not apply
+the shared recipes' confirmation guard to project recipes.
 
 ## Clean up files and Docker resources 🧹
 
-`make clean` runs the separate `clean::` recipes in
+`make clean` runs the separate `clean::` rules in
 [docker.lib.mk](../../../scripts/docker/docker.lib.mk),
 [init.mk](../../../scripts/init.mk), the root Makefile and any modules. The
-shared Git recipe previews file cleanup by default. The Docker recipe removes
-image tags and generated files immediately, even without `CONFIRM=true`.
+shared rules use `clean-docker` and `clean-git` prerequisites, so options scoped
+to either named target take precedence over options inherited from `clean`. The
+shared Git and Docker recipes identify themselves and preview their cleanup by
+default. `CONFIRM=true` applies both. Use `make clean-git` or
+`make clean-docker` to run either shared cleanup independently.
 
 The shared Git recipe always covers the whole repository, also when a service
 Makefile runs it. It prints `Git cleanup covers the whole repository at <path>`
@@ -490,12 +498,12 @@ before it previews or deletes anything.
 
 Inspect project-added cleanup recipes before using `make -n clean`. Recursive
 Make recipes can execute even under `-n`, so a dry-run is not a guarantee of no
-side effects. `CONFIRM` controls only the shared Git recipe, not the whole
-target.
+side effects. Project-added recipes must implement their own `CONFIRM` guard.
 
 ### Git cleanup options
 
-These options control the shared Git recipe:
+These options control the shared Git recipe. `CONFIRM` also controls the shared
+Docker cleanup:
 
 | Option           | Default            | Effect                                                                                                          |
 | ---------------- | ------------------ | --------------------------------------------------------------------------------------------------------------- |
@@ -572,7 +580,7 @@ At the repository root with `DOCKER_IMAGE` set, that is
 in, where generated files with the names above will be removed. A missing image
 directory fails the Docker recipe before the Git cleanup runs.
 
-For image-only cleanup, see
+For image-only cleanup, use `make clean-docker`. See
 [Build Docker images](Build_Docker_images.md#image-cleanup). Compose has its own
 `make docker-compose-clean` target, which removes the selected stack's
 containers and network while retaining volumes. It does not run through

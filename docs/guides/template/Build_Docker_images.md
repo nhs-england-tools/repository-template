@@ -105,14 +105,17 @@ recorded in `.version` by the last bake.
 
 ### Image cleanup
 
-This command acts immediately, regardless of `CONFIRM`. It attempts to remove
-the selected image's tags and deletes its generated files. It does not run Git
-cleanup. See [Docker cleanup](Use_Bash_and_Make.md#docker-cleanup) for the files
-and failure behaviour.
+Preview image cleanup, then apply it after reviewing the output. This does not
+run Git cleanup. See [Docker cleanup](Use_Bash_and_Make.md#docker-cleanup) for
+the files and failure behaviour.
 
 ```shell
-make _docker docker_fn=clean DOCKER_IMAGE=my-shiny-app dir=infrastructure/images/my-shiny-app
+make clean-docker DOCKER_IMAGE=my-shiny-app dir=infrastructure/images/my-shiny-app
+make clean-docker DOCKER_IMAGE=my-shiny-app dir=infrastructure/images/my-shiny-app CONFIRM=true
 ```
+
+The internal `_docker docker_fn=clean` wrapper still acts immediately,
+regardless of `CONFIRM`.
 
 ### Why build from a generated Dockerfile
 

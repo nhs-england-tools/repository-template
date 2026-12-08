@@ -173,13 +173,16 @@ toolchain-verify-gnu: # Verify GNU tools, GNU Make 3.82+ and Bash 5.2+ on PATH; 
 	cd "$(REPOSITORY_ROOT_DIR)"
 	./scripts/toolchain/verify-gnu.sh
 
-config:: # Configure development environment (common) @Configuration
+config:: # Run common setup as part of the multi-recipe config target @Configuration
 	$(MAKE) -C "$(CURDIR)" -f "$(MAKE_ENTRY_POINT)" \
 		_toolchain-install \
 		githooks-config \
 		docker-pull-pinned-images \
 
-clean:: # Remove files ignored by Git and the empty directories left behind (common) - optional: CONFIRM=[true to delete, default is a preview only], UNTRACKED=[true to also remove untracked files, staged files are kept], UNSTAGED=[true to also discard unstaged changes to tracked files, staged changes are kept] @Operations
+clean:: clean-git # Run common Git cleanup as part of the multi-recipe clean target @Operations
+
+clean-git: # Preview Git cleanup (common) - optional: CONFIRM=[true to delete], UNTRACKED=[true to include untracked files], UNSTAGED=[true to discard unstaged tracked changes] @Operations
+	echo "Running clean (common)"
 	cd "$(REPOSITORY_ROOT_DIR)"
 	source scripts/cicd/github-actions.lib.sh
 	set -o pipefail
@@ -220,7 +223,7 @@ clean:: # Remove files ignored by Git and the empty directories left behind (com
 			git diff --name-only | sed 's|^|Would discard unstaged changes in |'
 		fi
 		find-empty-directories | sed 's|^\./|Would remove empty directory |'
-		echo "Preview only, run 'make clean CONFIRM=true' to delete"
+		echo "Preview only. Repeat the original command with CONFIRM=true to delete"
 		echo "Add UNTRACKED=true to also remove untracked files and UNSTAGED=true to also discard unstaged changes"
 		exit 0
 	fi
@@ -328,6 +331,7 @@ ${VERBOSE}.SILENT: \
 	_toolchain-install \
 	_toolchain-install-one \
 	clean \
+	clean-git \
 	config \
 	format-markdown \
 	githooks-config \

@@ -77,15 +77,24 @@ _docker: # Docker function wrapper - mandatory: docker_fn=[function name, for ex
 	source "$(REPOSITORY_SCRIPTS_DIR)/docker/docker.lib.sh"
 	docker-${docker_fn} # 'dir' is accessible by the function as environment variable
 
-clean:: # Remove Docker resources (docker) - optional: docker_dir|dir=[image directory, default is 'infrastructure/images/<image>' at the repository root when DOCKER_IMAGE is set, otherwise '.'] @Operations
-	$(MAKE) -C "$(CURDIR)" -f "$(MAKE_ENTRY_POINT)" _docker docker_fn="clean" \
-		dir=$(or ${docker_dir}, ${dir})
+clean:: clean-docker # Run Docker cleanup as part of the multi-recipe clean target @Operations
+
+clean-docker: # Preview Docker cleanup - optional: CONFIRM=[true to delete], docker_dir|dir=[image directory] @Operations
+	echo "Running clean (docker)"
+	if [[ "$(CONFIRM)" =~ ^(true|yes|y|on|1|TRUE|YES|Y|ON)$$ ]]; then
+		fn=clean
+	else
+		fn=clean-preview
+	fi
+	$(MAKE) -C "$(CURDIR)" -f "$(MAKE_ENTRY_POINT)" _docker docker_fn="$$fn" \
+		DOCKER_IMAGE="$(DOCKER_IMAGE)" dir="$(or ${docker_dir},${dir})"
 
 # ==============================================================================
 
 ${VERBOSE}.SILENT: \
 	_docker \
 	clean \
+	clean-docker \
 	docker-bake-dockerfile \
 	docker-build \
 	docker-compose-build \

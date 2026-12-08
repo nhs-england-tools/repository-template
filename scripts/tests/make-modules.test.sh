@@ -78,6 +78,17 @@ function main() {
     test-make-recurses-into-the-entry-makefile-despite-preloaded-makefiles \
     test-make-reports-missing-mise-as-a-diagnostic \
     test-make-reports-untrusted-mise-config-as-a-diagnostic \
+    test-make-clean-previews-docker-and-git-cleanup \
+    test-make-clean-docker-requires-confirmation \
+    test-make-clean-docker-previews-broken-symlinks \
+    test-make-clean-docker-deletes-only-docker-resources \
+    test-make-clean-confirmation-applies-both-cleanups \
+    test-make-clean-preserves-target-specific-confirmation-and-image \
+    test-make-clean-preserves-target-specific-git-options \
+    test-make-clean-respects-component-specific-confirmation-and-image \
+    test-make-clean-respects-component-specific-git-options \
+    test-make-clean-git-deletes-only-git-resources \
+    test-make-clean-runs-project-extension \
     test-make-runs-shared-cleanup-at-the-repository-root \
     test-make-clean-preview-skips-nested-repositories \
     test-make-clean-preserves-nested-repositories \
@@ -841,7 +852,7 @@ function test-make-recurses-into-the-entry-makefile-despite-preloaded-makefiles(
   printf 'PRELOADED := true\n' > "$TEST_TMP/preload.mk"
   touch "$TEST_TMP/tree/Dockerfile.effective"
   # Act
-  MAKEFILES="$TEST_TMP/preload.mk" run-make clean
+  MAKEFILES="$TEST_TMP/preload.mk" run-make clean CONFIRM=true
   # Assert
   assert-equal 0 "$TEST_STATUS" "$EXIT_STATUS_LABEL: $TEST_STDERR"
   assert-file-not-exists "$TEST_TMP/tree/Dockerfile.effective"
@@ -876,6 +887,231 @@ function test-make-reports-untrusted-mise-config-as-a-diagnostic() {
   # Assert
   assert-matches "$TEST_STATUS" "$FAILURE_STATUS_PATTERN" "$EXIT_STATUS_LABEL"
   assert-contains "$TEST_STDERR" "::error::mise.toml is not trusted"
+
+  return 0
+}
+
+function test-make-clean-previews-docker-and-git-cleanup() {
+
+  # Arrange
+  prepare-cleanup-targets
+  # Act
+  run-make clean DOCKER_IMAGE=example 'docker_dir=image dir'
+  # Assert
+  assert-equal 0 "$TEST_STATUS" "$EXIT_STATUS_LABEL: $TEST_STDERR"
+  assert-contains "$TEST_STDOUT" "example:1.2.3"
+  assert-contains "$TEST_STDOUT" "example:latest"
+  assert-contains "$TEST_STDOUT" "Would remove $TEST_TMP/tree/image dir/Dockerfile.effective"$'\n'
+  assert-contains "$TEST_STDOUT" "Would remove ignored.tmp"
+  assert-contains "$TEST_STDOUT" "clean (docker)"
+  assert-contains "$TEST_STDOUT" "clean (common)"
+  assert-contains "$TEST_STDOUT" "clean (main)"
+  assert-stub-not-called docker
+  assert-file-exists "$TEST_TMP/tree/image dir/.version"
+  assert-file-exists "$TEST_TMP/tree/image dir/Dockerfile.effective"
+  assert-file-exists "$TEST_TMP/tree/ignored.tmp"
+
+  return 0
+}
+
+function test-make-clean-docker-requires-confirmation() {
+
+  # Arrange
+  prepare-cleanup-targets
+  rm "$TEST_TMP/tree/image dir/.version"
+  # Act
+  run-make clean-docker DOCKER_IMAGE=example 'docker_dir=image dir' CONFIRM=false
+  # Assert
+  assert-equal 0 "$TEST_STATUS" "$EXIT_STATUS_LABEL: $TEST_STDERR"
+  assert-contains "$TEST_STDOUT" "example:latest"
+  assert-file-not-exists "$TEST_TMP/tree/image dir/.version"
+  assert-file-exists "$TEST_TMP/tree/image dir/Dockerfile.effective"
+  assert-stub-not-called docker
+
+  return 0
+}
+
+function test-make-clean-docker-deletes-only-docker-resources() {
+
+  # Arrange
+  prepare-cleanup-targets
+  # Act
+  run-make clean-docker DOCKER_IMAGE=example 'docker_dir=image dir' CONFIRM=true
+  # Assert
+  assert-equal 0 "$TEST_STATUS" "$EXIT_STATUS_LABEL: $TEST_STDERR"
+  assert-stub-called docker "rmi example:1.2.3"
+  assert-stub-called docker "rmi example:latest"
+  assert-file-not-exists "$TEST_TMP/tree/image dir/.version"
+  assert-file-not-exists "$TEST_TMP/tree/image dir/Dockerfile.effective"
+  assert-file-not-exists "$TEST_TMP/tree/image dir/Dockerfile.effective.dockerignore"
+  assert-file-exists "$TEST_TMP/tree/ignored.tmp"
+
+  return 0
+}
+
+function test-make-clean-docker-previews-broken-symlinks() {
+
+  # Arrange
+  prepare-cleanup-targets
+  rm "$TEST_TMP/tree/image dir/Dockerfile.effective"
+  ln -s missing "$TEST_TMP/tree/image dir/Dockerfile.effective"
+  # Act
+  run-make clean-docker DOCKER_IMAGE=example 'docker_dir=image dir'
+  # Assert
+  assert-equal 0 "$TEST_STATUS" "$EXIT_STATUS_LABEL: $TEST_STDERR"
+  assert-contains "$TEST_STDOUT" "Would remove $TEST_TMP/tree/image dir/Dockerfile.effective"$'\n'
+  [[ -L "$TEST_TMP/tree/image dir/Dockerfile.effective" ]]
+  assert-stub-not-called docker
+
+  return 0
+}
+
+function test-make-clean-confirmation-applies-both-cleanups() {
+
+  # Arrange
+  prepare-cleanup-targets
+  # Act
+  run-make clean DOCKER_IMAGE=example 'docker_dir=image dir' CONFIRM=true
+  # Assert
+  assert-equal 0 "$TEST_STATUS" "$EXIT_STATUS_LABEL: $TEST_STDERR"
+  assert-stub-called docker "rmi example:1.2.3"
+  assert-file-not-exists "$TEST_TMP/tree/image dir/Dockerfile.effective"
+  assert-file-not-exists "$TEST_TMP/tree/ignored.tmp"
+
+  return 0
+}
+
+function test-make-clean-preserves-target-specific-confirmation-and-image() {
+
+  # Arrange
+  prepare-cleanup-targets
+  printf '\n%s\n' \
+    'CONFIRM := true' \
+    'DOCKER_IMAGE := wrong' \
+    'docker_dir := .' \
+    'clean: CONFIRM := false' \
+    'clean: DOCKER_IMAGE := example' \
+    'clean: docker_dir := image dir' >> "$TEST_TMP/tree/Makefile"
+  # Act
+  run-make clean
+  # Assert
+  assert-equal 0 "$TEST_STATUS" "$EXIT_STATUS_LABEL: $TEST_STDERR"
+  assert-contains "$TEST_STDOUT" "example:1.2.3"
+  assert-contains "$TEST_STDOUT" "Would remove ignored.tmp"
+  assert-contains "$TEST_STDOUT" "Repeat the original command with CONFIRM=true"
+  assert-stub-not-called docker
+  assert-file-exists "$TEST_TMP/tree/image dir/Dockerfile.effective"
+  assert-file-exists "$TEST_TMP/tree/ignored.tmp"
+
+  return 0
+}
+
+function test-make-clean-preserves-target-specific-git-options() {
+
+  # Arrange
+  prepare-cleanup-targets
+  printf '\n%s\n' \
+    'CONFIRM := true' \
+    'UNTRACKED := true' \
+    'UNSTAGED := true' \
+    'clean: UNTRACKED := false' \
+    'clean: UNSTAGED := false' \
+    'clean: docker_dir := image dir' >> "$TEST_TMP/tree/Makefile"
+  echo staged > "$TEST_TMP/tree/tracked"
+  git -C "$TEST_TMP/tree" add Makefile scripts tracked
+  echo unstaged > "$TEST_TMP/tree/tracked"
+  touch "$TEST_TMP/tree/untracked"
+  # Act
+  run-make clean
+  # Assert
+  assert-equal 0 "$TEST_STATUS" "$EXIT_STATUS_LABEL: $TEST_STDERR"
+  assert-file-not-exists "$TEST_TMP/tree/ignored.tmp"
+  assert-file-exists "$TEST_TMP/tree/untracked"
+  assert-equal unstaged "$(< "$TEST_TMP/tree/tracked")" "unstaged contents"
+
+  return 0
+}
+
+function test-make-clean-respects-component-specific-confirmation-and-image() {
+
+  # Arrange
+  prepare-cleanup-targets
+  printf '\n%s\n' \
+    'CONFIRM := true' \
+    'DOCKER_IMAGE := wrong' \
+    'docker_dir := .' \
+    'clean-git: CONFIRM := false' \
+    'clean-docker: CONFIRM := false' \
+    'clean-docker: DOCKER_IMAGE := example' \
+    'clean-docker: docker_dir := image dir' >> "$TEST_TMP/tree/Makefile"
+  # Act
+  run-make clean
+  # Assert
+  assert-equal 0 "$TEST_STATUS" "$EXIT_STATUS_LABEL: $TEST_STDERR"
+  assert-contains "$TEST_STDOUT" "Would remove Docker image example:1.2.3"
+  assert-contains "$TEST_STDOUT" "Would remove ignored.tmp"
+  assert-stub-not-called docker
+  assert-file-exists "$TEST_TMP/tree/image dir/Dockerfile.effective"
+  assert-file-exists "$TEST_TMP/tree/ignored.tmp"
+
+  return 0
+}
+
+function test-make-clean-respects-component-specific-git-options() {
+
+  # Arrange
+  prepare-cleanup-targets
+  printf '\n%s\n' \
+    'CONFIRM := true' \
+    'UNTRACKED := true' \
+    'UNSTAGED := true' \
+    'clean-git: UNTRACKED := false' \
+    'clean-git: UNSTAGED := false' \
+    'clean-docker: docker_dir := image dir' >> "$TEST_TMP/tree/Makefile"
+  echo staged > "$TEST_TMP/tree/tracked"
+  git -C "$TEST_TMP/tree" add Makefile scripts tracked
+  echo unstaged > "$TEST_TMP/tree/tracked"
+  touch "$TEST_TMP/tree/untracked"
+  # Act
+  run-make clean
+  # Assert
+  assert-equal 0 "$TEST_STATUS" "$EXIT_STATUS_LABEL: $TEST_STDERR"
+  assert-file-not-exists "$TEST_TMP/tree/ignored.tmp"
+  assert-file-exists "$TEST_TMP/tree/untracked"
+  assert-equal unstaged "$(< "$TEST_TMP/tree/tracked")" "unstaged contents"
+
+  return 0
+}
+
+function test-make-clean-git-deletes-only-git-resources() {
+
+  # Arrange
+  prepare-cleanup-targets
+  # Act
+  run-make clean-git CONFIRM=true
+  # Assert
+  assert-equal 0 "$TEST_STATUS" "$EXIT_STATUS_LABEL: $TEST_STDERR"
+  assert-file-not-exists "$TEST_TMP/tree/ignored.tmp"
+  assert-file-exists "$TEST_TMP/tree/image dir/.version"
+  assert-file-exists "$TEST_TMP/tree/image dir/Dockerfile.effective"
+  assert-stub-not-called docker
+
+  return 0
+}
+
+function test-make-clean-runs-project-extension() {
+
+  # Arrange
+  prepare-cleanup-targets
+  mkdir -p "$TEST_TMP/tree/scripts/example"
+  printf '%s\n' 'clean::' $'\techo project-extension-ran' > "$TEST_TMP/tree/scripts/example/example.mk"
+  # Act
+  run-make clean DOCKER_IMAGE=example 'docker_dir=image dir'
+  # Assert
+  assert-equal 0 "$TEST_STATUS" "$EXIT_STATUS_LABEL: $TEST_STDERR"
+  assert-contains "$TEST_STDOUT" "project-extension-ran"
+  assert-contains "$TEST_STDOUT" "clean (docker)"
+  assert-contains "$TEST_STDOUT" "clean (common)"
 
   return 0
 }
@@ -1029,6 +1265,24 @@ function test-make-keeps-the-service-directory-for-version-files() {
 
 # ==============================================================================
 # Helpers
+
+# Set up isolated Git and Docker resources for public cleanup targets.
+function prepare-cleanup-targets() {
+
+  copy-core
+  copy-docker-scripts
+  git init -q "$TEST_TMP/tree"
+  echo '*.tmp' > "$TEST_TMP/tree/.gitignore"
+  touch "$TEST_TMP/tree/ignored.tmp"
+  mkdir -p "$TEST_TMP/tree/image dir"
+  echo 1.2.3 > "$TEST_TMP/tree/image dir/.version"
+  touch "$TEST_TMP/tree/image dir/Dockerfile.effective" \
+    "$TEST_TMP/tree/image dir/Dockerfile.effective.dockerignore"
+  test-isolate-path make
+  test-stub docker
+
+  return 0
+}
 
 # Set up a real submodule and an independent nested Git checkout.
 function prepare-nested-cleanup() {

@@ -312,16 +312,47 @@ function docker-push() {
 #   dir=[image directory with the Dockerfile, default is '.']
 function docker-clean() {
 
-  local dir=${dir:-$PWD}
+  _docker-clean-resources remove || return "$?"
+
+  return 0
+}
+
+# Preview Docker cleanup without changing images or files.
+# Arguments (provided as environment variables):
+#   dir=[image directory with the Dockerfile, default is '.']
+function docker-clean-preview() {
+
+  _docker-clean-resources preview || return "$?"
+
+  return 0
+}
+
+# Preview or remove the resources selected by Docker cleanup.
+# Arguments:
+#   $1=[preview or remove]
+#   dir=[image directory with the Dockerfile, default is '.']
+function _docker-clean-resources() {
+
+  local action="$1" dir=${dir:-$PWD} version file
 
   # Intentional splitting: Docker tags contain no whitespace or glob characters.
   for version in $(dir="$dir" _get-all-effective-versions) latest; do
-    docker rmi "${DOCKER_IMAGE}:${version}" > /dev/null 2>&1 ||:
+    if [[ "$action" == preview ]]; then
+      echo "Would remove Docker image ${DOCKER_IMAGE}:${version}"
+    else
+      docker rmi "${DOCKER_IMAGE}:${version}" > /dev/null 2>&1 ||:
+    fi
   done
-  rm -f \
-    "$dir/.version" \
-    "$dir/Dockerfile.effective" \
-    "$dir/Dockerfile.effective.dockerignore" || return "$?"
+  for file in "$dir/.version" "$dir/Dockerfile.effective" "$dir/Dockerfile.effective.dockerignore"; do
+    if [[ "$action" == preview ]]; then
+      [[ ! -e "$file" && ! -L "$file" ]] || echo "Would remove $file"
+    else
+      rm -f "$file" || return "$?"
+    fi
+  done
+  if [[ "$action" == preview ]]; then
+    echo "Preview only. Repeat the original command with CONFIRM=true to delete"
+  fi
 
   return 0
 }
