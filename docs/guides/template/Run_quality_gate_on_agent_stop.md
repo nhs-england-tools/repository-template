@@ -270,10 +270,9 @@ Each record has these fields:
 - `scope`: `changed`, `all` or `none`.
 - `session_status`: whether the editor sent a usable session ID.
 
-The hook also keeps the last 50 events of each session in
-`history/sessions/<session>/` and deletes state older than a week. The history
-never holds prompts or test output. The next run replaces a gate's log, so copy
-it if you need to keep it.
+The hook deletes state older than a week. Its records never hold prompts or test
+output. The next run also replaces each gate's log, so copy it if you need to
+keep it.
 
 ## Testing 🧪
 

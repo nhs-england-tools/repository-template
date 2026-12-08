@@ -26,9 +26,7 @@ readonly FORMAT_CALL='--no-print-directory format'
 readonly SECRETS_CALL='--no-print-directory scan-secrets'
 readonly TEST_CALL='--no-print-directory test-quality-gate'
 readonly FAILING_LINT='if [[ "${*: -1}" == lint ]]; then echo "lint finding on line 7"; exit 1; fi'
-readonly HISTORY_JSON_PATTERN='*.json'
-readonly ACTION_KEY=action
-readonly ACTION_FILTER=".${ACTION_KEY}"
+readonly ACTION_FILTER='.action'
 readonly FIRST_GATE_STATE_FILTER='.gates[0].state'
 readonly SECOND_GATE_STATE_FILTER='.gates[1].state'
 readonly LINT_LOG_FILENAME='lint.log'
@@ -71,11 +69,6 @@ function main() {
     test-quality-gate-old-state-cleanup-tolerates-disappearing-files \
     test-quality-gate-classifies-session-provenance \
     test-quality-gate-records-comparison-fallback \
-    test-quality-gate-bounds-and-isolates-history \
-    test-quality-gate-recovers-from-history-validator-failures \
-    test-quality-gate-audit-failure-preserves-decisions \
-    test-quality-gate-retains-useful-history-on-malformed-records \
-    test-quality-gate-isolates-concurrent-history \
     test-quality-gate-requires-an-explicit-prerequisite-verdict \
     test-quality-gate-does-not-reuse-a-producer-verdict \
     test-quality-gate-gives-scope-safe-recovery \
@@ -368,18 +361,6 @@ function gate-calls() {
   return 0
 }
 
-function gate-list-history-files() {
-
-  local result_name="$1" directory="$2" file
-  local -n result="$result_name"
-  result=()
-  while IFS= read -r -d '' file; do
-    result+=("$file")
-  done < <(find "$directory" -maxdepth 1 -type f -name "$HISTORY_JSON_PATTERN" -print0 | LC_ALL=C sort -z)
-
-  return 0
-}
-
 # Assert selection fields in the hook and, unless unchanged, the run audit.
 # Arguments:
 #   $1=[session status] $2=[selection reason] $3=[scope]
@@ -519,7 +500,6 @@ function test-quality-gate-canonicalises-payload-fields() {
   for field in hook_event_name session_id stop_hook_active agent_id prompt; do
     for value in 'RAW-INVALID-4711\u001fStop' 'RAW-INVALID-4711\nStop' 'RAW-INVALID-4711\u0000Stop'; do
       rm -f .git/quality-gate/safe-session.baseline
-      rm -rf .git/quality-gate/history
       payload="$(jq -nc --arg field "$field" --argjson value "\"$value\"" \
         '{hook_event_name:"UserPromptSubmit",session_id:"safe-session"} | .[$field] = $value')"
       test-capture gate-handle-payload "$payload"
@@ -571,7 +551,7 @@ function test-quality-gate-rejects-multiple-or-nonobject-payloads() {
 function test-quality-gate-classifies-session-provenance() {
 
   # Arrange
-  local value expected file payload
+  local value expected payload
   gate-create-repo
   # shellcheck source=scripts/quality/quality-gate.sh
   source <(sed "$SCRIPT_MAIN_STRIP_PATTERN" "$SCRIPT")
@@ -583,7 +563,6 @@ function test-quality-gate-classifies-session-provenance() {
       '"safe-session"') expected=valid ;;
       *) expected=invalid ;;
     esac
-    rm -rf .git/quality-gate/history
     payload="$(jq -nc --argjson session "$value" --arg prompt_marker "$PROMPT_MARKER" '{hook_event_name:"UserPromptSubmit",session_id:$session,prompt:$prompt_marker}')"
     test-capture gate-handle-payload "$payload"
     assert-equal "$expected" "$(jq -r '.session_status' .git/quality-gate/last-hook.json)" "session type $value"
@@ -595,10 +574,7 @@ function test-quality-gate-classifies-session-provenance() {
     fi
     assert-not-contains "$(< .git/quality-gate/last-hook.json)" 'RAW-INVALID-4711'
     assert-not-contains "$(< .git/quality-gate/last-hook.json)" "$PROMPT_MARKER"
-    while IFS= read -r -d '' file; do
-      assert-not-contains "$(< "$file")" 'RAW-INVALID-4711'
-      assert-not-contains "$(< "$file")" "$PROMPT_MARKER"
-    done < <(find .git/quality-gate/history -type f -name "$HISTORY_JSON_PATTERN" -print0)
+    assert-file-not-exists .git/quality-gate/history
   done
   assert-file-not-exists .git/quality-gate/123.baseline
   assert-file-not-exists .git/quality-gate/true.baseline
@@ -618,232 +594,6 @@ function test-quality-gate-records-comparison-fallback() {
   assert-equal comparison-failed "$(jq -r '.selection_reason' .git/quality-gate/last-hook.json)" "comparison fallback"
   assert-equal all "$(jq -r '.scope' .git/quality-gate/last-run.json)" "conservative scope"
   assert-equal "$LINT_CALL"$'\n'"$TEST_CALL" "$(gate-calls)" "fallback gates"
-
-  return 0
-}
-
-function test-quality-gate-bounds-and-isolates-history() {
-
-  # Arrange
-  local index file prompt_record stop_record history actions newest_prompt
-  local -a records
-  gate-create-repo
-  gate-start-turn other
-  gate-send '{"hook_event_name":"UserPromptSubmit"}' > /dev/null
-  gate-start-turn missing
-  history=".git/quality-gate/history/sessions/$SESSION"
-  mkdir -p "$history"
-  prompt_record="$(jq -c --arg session "$SESSION" '.session=$session | .time="2000-01-01T00:00:00Z"' .git/quality-gate/last-hook.json)"
-  stop_record="$(jq -c --arg action_key "$ACTION_KEY" '.event="Stop" | .[$action_key]="unchanged" | .selection_reason="unchanged"' <<< "$prompt_record")"
-  for ((index = 0; index < 49; index++)); do
-    printf -v file '%s/0946684800%06d-seeded.json' "$history" "$index"
-    if (( index % 2 == 0 )); then
-      printf '%s\n' "$stop_record" > "$file"
-    else
-      printf '%s\n' "$prompt_record" > "$file"
-    fi
-  done
-  # Act
-  gate-start-turn
-  gate-list-history-files records "$history"
-  assert-equal 50 "${#records[@]}" "reaches retention boundary"
-  assert-file-exists "$history/0946684800000000-seeded.json"
-  newest_prompt="${records[49]}"
-  gate-send "$(gate-stop-json)" > /dev/null
-  # Assert
-  gate-list-history-files records "$history"
-  assert-equal 50 "${#records[@]}" "bounded completed events"
-  assert-file-not-exists "$history/0946684800000000-seeded.json"
-  assert-file-exists "$history/0946684800000001-seeded.json"
-  assert-file-exists "$history/0946684800000048-seeded.json"
-  assert-file-exists "$newest_prompt"
-  actions="$(jq -sr --arg action_key "$ACTION_KEY" 'map(.[ $action_key ]) | join(" ")' "${records[@]}")"
-  assert-equal 1 "$(find .git/quality-gate/history/sessions/other -name "$HISTORY_JSON_PATTERN" | wc -l | tr -d ' ')" "other session retained"
-  assert-equal 1 "$(find .git/quality-gate/history/sessions/missing -name "$HISTORY_JSON_PATTERN" | wc -l | tr -d ' ')" "valid missing session isolated"
-  assert-equal 1 "$(find .git/quality-gate/history/unidentified/missing -name "$HISTORY_JSON_PATTERN" | wc -l | tr -d ' ')" "unidentified session isolated"
-  assert-equal "$(printf 'baseline-recorded unchanged %.0s' {1..25})" "$actions " "lifecycle order"
-  assert-stub-not-called make
-
-  return 0
-}
-
-function test-quality-gate-audit-failure-preserves-decisions() {
-
-  # Arrange
-  gate-create-repo
-  gate-start-turn
-  printf 'occupied\n' > .git/quality-gate/history-obstruction
-  rm -rf .git/quality-gate/history
-  mv .git/quality-gate/history-obstruction .git/quality-gate/history
-  # Act
-  test-capture gate-send "$(gate-stop-json)"
-  # Assert
-  assert-equal '{}' "$TEST_STDOUT" "unchanged still allowed"
-  assert-contains "$TEST_STDERR" '.git/quality-gate/history'
-  assert-contains "$TEST_STDERR" 'Inspect'
-  gate-make "$FAILING_LINT"
-  test-capture gate-send "$(gate-stop-json)"
-  assert-contains "$TEST_STDOUT" "$BLOCK_DECISION"
-  assert-contains "$TEST_STDERR" '.git/quality-gate/history'
-  assert-equal blocked "$(jq -r "$ACTION_FILTER" .git/quality-gate/last-hook.json)" "latest survives history failure"
-
-  return 0
-}
-
-function test-quality-gate-retains-useful-history-on-malformed-records() {
-
-  # Arrange
-  local index useful record mutation file history
-  gate-create-repo
-  gate-start-turn
-  history=".git/quality-gate/history/sessions/$SESSION"
-  useful="$(find ".git/quality-gate/history/sessions/$SESSION" -name "$HISTORY_JSON_PATTERN")"
-  record="$(< "$useful")"
-  for ((index = 0; index < 51; index++)); do
-    printf -v file '%s/%04d.json' "$history" "$index"
-    printf '%s\n' "$record" > "$file"
-  done
-  : > "$history/empty-bad.json"
-  printf ' \n\t' > "$history/whitespace-bad.json"
-  printf '%s' "${record%\}}" > "$history/cross-1-bad.json"
-  printf '}' > "$history/cross-2-bad.json"
-  printf '%s\0\n' "$record" > "$history/nul-tail-bad.json"
-  printf '\0%s\n' "$record" > "$history/nul-head-bad.json"
-  printf '%s\0%s\n' "${record:0:2}" "${record:2}" > "$history/nul-middle-bad.json"
-  printf '%s\n' "${record/recorded/$'rec\norded'}" > "$history/newline-bad.json"
-  for ((index = 0; index < 10; index++)); do
-    printf 'not json\n' > ".git/quality-gate/history/sessions/$SESSION/9999999999999999-$index-bad.json"
-    printf '{"event":null,"action":null}\n' > ".git/quality-gate/history/sessions/$SESSION/9999999999999999-$index-schema-bad.json"
-    printf '%s\n%s\n' "$record" "$record" > ".git/quality-gate/history/sessions/$SESSION/9999999999999999-$index-multi-bad.json"
-  done
-  index=0
-  for mutation in '.time=null' '.time="not-a-date"' '.session=true' '.session="../unsafe"' \
-    '.session_status=null' '.session_status="other"' '.selection_reason=null' '.selection_reason="other"' \
-    '.scope=null' '.scope="other"' '.event=null' '.event="other"' \
-    ".[\"$ACTION_KEY\"]=null" ".[\"$ACTION_KEY\"] = \"other\"" \
-    'del(.time)' 'del(.session)' 'del(.session_status)' 'del(.selection_reason)' 'del(.scope)' 'del(.event)' \
-    "del(.[\"$ACTION_KEY\"])"; do
-    jq "$mutation" "$useful" > ".git/quality-gate/history/sessions/$SESSION/9999999999999999-$index-field-bad.json"
-    index=$((index + 1))
-  done
-  # Act
-  test-capture gate-send "$(gate-stop-json)"
-  # Assert
-  assert-equal '{}' "$TEST_STDOUT" "malformed audit does not block"
-  assert-contains "$TEST_STDERR" 'bad.json'
-  assert-contains "$TEST_STDERR" 'schema-bad.json'
-  assert-contains "$TEST_STDERR" 'multi-bad.json'
-  assert-contains "$TEST_STDERR" 'field-bad.json'
-  for file in ".git/quality-gate/history/sessions/$SESSION/"*bad.json; do
-    assert-contains "$TEST_STDERR" "${file##*/}"
-  done
-  assert-file-exists "$useful"
-  assert-file-not-exists "$history/0000.json"
-  assert-file-not-exists "$history/0002.json"
-  assert-file-exists "$history/0003.json"
-  assert-equal 50 "$(find "$history" -name "$HISTORY_JSON_PATTERN" ! -name '*bad.json' | wc -l | tr -d ' ')" "useful records retained and pruned despite corruption"
-  if [[ $EUID -ne 0 ]]; then
-    printf '%s\n' "$record" > "$history/unreadable-bad.json"
-    chmod 000 "$history/unreadable-bad.json"
-    test-capture gate-send "$(gate-prompt-json)"
-    assert-equal '{}' "$TEST_STDOUT" "unreadable history still allows"
-    assert-contains "$TEST_STDERR" 'history validation failed'
-    for file in "$history/"*bad.json; do
-      assert-file-exists "$file"
-      assert-contains "$TEST_STDERR" "${file##*/}"
-    done
-    chmod 600 "$history/unreadable-bad.json"
-    assert-file-exists "$useful"
-    assert-equal 50 "$(find "$history" -name "$HISTORY_JSON_PATTERN" ! -name '*bad.json' | wc -l | tr -d ' ')" "readable history pruned during recovery"
-  fi
-
-  return 0
-}
-
-function test-quality-gate-recovers-from-history-validator-failures() {
-
-  # Arrange
-  local mode index file record history="$TEST_TMP/history" expected
-  local -a records
-  gate-create-repo
-  # shellcheck source=scripts/quality/quality-gate.sh
-  source <(sed "$SCRIPT_MAIN_STRIP_PATTERN" "$SCRIPT")
-  record='{"time":"2000-01-01T00:00:00Z","session":"session-1","session_status":"valid","selection_reason":"unchanged","scope":"none","event":"Stop","action":"unchanged"}'
-  REAL_JQ="$(readlink -f "$(command -v jq)")"
-  export REAL_JQ HISTORY_SCAN_DIR="$history" HISTORY_FAILURE_MODE
-  test-stub jq '
-    if [[ $HISTORY_FAILURE_MODE == failed-all ]]; then
-      printf 1; echo RAW-INVALID-4711 >&2; exit 1
-    fi
-    if [[ $1 == -nr ]]; then
-      case $HISTORY_FAILURE_MODE in
-        failed-partial) printf "1%.0s" {1..53}; exit 1 ;;
-        truncated) printf "1%.0s" {1..52}; exit 0 ;;
-        invalid) printf "1%.0s" {1..52}; printf x; exit 0 ;;
-        vanished) rm -f -- "$HISTORY_SCAN_DIR/0000.json" ;;
-      esac
-    fi
-    exec "$REAL_JQ" "$@"'
-  # Act and assert
-  for mode in failed-partial truncated invalid failed-all vanished; do
-    HISTORY_FAILURE_MODE="$mode"
-    mkdir -p "$history"
-    for ((index = 0; index < 51; index++)); do
-      printf -v file '%s/%04d.json' "$history" "$index"
-      printf '%s\n' "$record" > "$file"
-    done
-    printf '%s\n' "$record" > "$history/- fresh.json"
-    printf 'RAW-INVALID-4711' > "$history/"$'z\n1\t\001 bad.json'
-    test-capture prune-history "$history" "$history/- fresh.json"
-    assert-equal 0 "$TEST_STATUS" "$mode $EXIT_STATUS_LABEL"
-    assert-equal '' "$TEST_STDOUT" "$mode emits no hook output"
-    assert-not-contains "$TEST_STDERR" RAW-INVALID-4711
-    assert-contains "$TEST_STDERR" 'history validation failed'
-    assert-contains "$TEST_STDERR" $'z\n1\t\001 bad.json'
-    assert-file-exists "$history/"$'z\n1\t\001 bad.json'
-    assert-file-exists "$history/- fresh.json"
-    assert-file-exists "$history/0002.json"
-    expected=51
-    if [[ $mode == failed-all ]]; then
-      expected=53
-      assert-file-exists "$history/0000.json"
-      assert-file-exists "$history/0001.json"
-      for file in "$history"/$HISTORY_JSON_PATTERN; do
-        assert-contains "$TEST_STDERR" "$file"
-      done
-    else
-      assert-file-not-exists "$history/0000.json"
-      assert-file-not-exists "$history/0001.json"
-    fi
-    if [[ $mode == vanished ]]; then
-      assert-contains "$TEST_STDERR" '0000.json'
-    fi
-    gate-list-history-files records "$history"
-    assert-equal "$expected" "${#records[@]}" "$mode safe retention"
-    rm -rf "$history"
-  done
-
-  return 0
-}
-
-function test-quality-gate-isolates-concurrent-history() {
-
-  # Arrange
-  local first second first_event second_event
-  gate-create-repo
-  # Act
-  gate-start-turn first &
-  first=$!
-  gate-start-turn second &
-  second=$!
-  wait "$first"
-  wait "$second"
-  # Assert
-  first_event="$(find .git/quality-gate/history/sessions/first -maxdepth 1 -type f -name "$HISTORY_JSON_PATTERN" -print -quit)"
-  second_event="$(find .git/quality-gate/history/sessions/second -maxdepth 1 -type f -name "$HISTORY_JSON_PATTERN" -print -quit)"
-  assert-equal baseline-recorded "$(jq -r "$ACTION_FILTER" "$first_event")" "first concurrent event"
-  assert-equal baseline-recorded "$(jq -r "$ACTION_FILTER" "$second_event")" "second concurrent event"
-  jq -e --arg action_key "$ACTION_KEY" '.[ $action_key ] == "baseline-recorded"' .git/quality-gate/last-hook.json > /dev/null
 
   return 0
 }
