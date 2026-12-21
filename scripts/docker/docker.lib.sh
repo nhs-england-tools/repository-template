@@ -129,7 +129,7 @@ function docker-check-test() {
     ${args:-} \
     "${DOCKER_IMAGE}:$(_get-effective-version)" 2>/dev/null \
     ${cmd:-} \
-  | grep -q "${check}" && echo PASS || echo FAIL
+  | grep "${check}" > /dev/null && echo PASS || echo FAIL
 
   return 0
 }

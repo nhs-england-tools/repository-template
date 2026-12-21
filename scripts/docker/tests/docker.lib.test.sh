@@ -98,6 +98,7 @@ function main() {
     test-docker-make-requires-docker-fn \
     test-docker-run-passes-args-command-and-tag \
     test-docker-check-test-reports-pass-and-fail \
+    test-docker-check-test-handles-large-matching-output \
     test-docker-push-pushes-every-version-and-latest \
     test-docker-clean-removes-images-and-files-in-dir \
     test-docker-clean-propagates-file-removal-failure \
@@ -1399,6 +1400,21 @@ function test-docker-check-test-reports-pass-and-fail() {
   # Assert
   assert-equal PASS "$found" "output when the check string is present"
   assert-equal FAIL "$TEST_STDOUT" "output when the check string is absent"
+
+  return 0
+}
+
+function test-docker-check-test-handles-large-matching-output() {
+
+  # Arrange
+  use-empty-mise-toml
+  test-isolate-path
+  test-stub docker 'printf "Python\n"; head -c 1048576 /dev/zero | tr "\0" x'
+  # Act
+  check=Python dir="$TEST_TMP" test-capture docker-check-test
+  # Assert
+  assert-equal 0 "$TEST_STATUS" "$EXIT_STATUS_LABEL"
+  assert-equal PASS "$TEST_STDOUT" "output when a match precedes large output"
 
   return 0
 }

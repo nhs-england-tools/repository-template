@@ -1284,7 +1284,7 @@ function execute-gates() {
     elif [[ $rc -eq 124 && $capped == true ]]; then
       outcome=incomplete
     elif [[ $rc -eq 124 ]]; then
-      outcome=timeout
+      outcome="timeout"
     elif [[ -f $result && ! -L $result ]] && { cmp -s "$result" <(printf prerequisite) || cmp -s "$result" <(printf 'prerequisite\n'); } && grep -Eq "$PREREQUISITE_PATTERN" "$log"; then
       outcome=prerequisite
     else
