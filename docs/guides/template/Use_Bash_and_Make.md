@@ -19,6 +19,7 @@
   - [Conventions 📏](#conventions-)
     - [Structured data and jq](#structured-data-and-jq)
     - [Scripts](#scripts)
+    - [Diagnostics](#diagnostics)
     - [Shell lint](#shell-lint)
     - [Debugging](#debugging)
 
@@ -122,11 +123,11 @@ outside `scripts/`.
 
 backend-lambda-invoke: event ?= events/default.json
 backend-lambda-invoke: # Invoke a Lambda function locally - mandatory: name=[function name]; optional: event=[event file path, default is 'events/default.json'] @Development
-  $(if $(name),,$(error name is required. Usage: make backend-lambda-invoke name=my-function))
-  name=$(name) event=$(event) "$(REPOSITORY_SCRIPTS_DIR)/backend/lambda-invoke.sh"
+  source "$(REPOSITORY_SCRIPTS_DIR)/cicd/github-actions.lib.sh"
+  [[ -n "$${name:-}" ]] || { print-diagnostic error "name is required, for example: make backend-lambda-invoke name=my-function"; exit 1; }
+  name="$$name" event="$$event" "$(REPOSITORY_SCRIPTS_DIR)/backend/lambda-invoke.sh"
 
-${VERBOSE}.SILENT: \
-    backend-lambda-invoke \
+${VERBOSE}.SILENT: backend-lambda-invoke
 ```
 
 Refer to repository files through `$(REPOSITORY_SCRIPTS_DIR)` or
@@ -167,6 +168,8 @@ orders-%: DOCKER_PLATFORM := linux/arm64
 
 orders-image: # Build the Orders image @Build
   $(MAKE) -C "$(CURDIR)" -f "$(MAKE_ENTRY_POINT)" docker-build DOCKER_IMAGE=orders docker_dir="$(REPOSITORY_ROOT_DIR)/services/orders"
+
+${VERBOSE}.SILENT: orders-image
 ```
 
 The value applies to `orders-*` targets and their recursive Docker calls. Other
@@ -219,6 +222,8 @@ orders-test: # Run the Orders tests @Quality
   uv run pytest
 
 test: orders-test
+
+${VERBOSE}.SILENT: orders-test
 ```
 
 The `test` commands then run:
@@ -350,8 +355,7 @@ with another artefact.
 | `deploy`                | Placeholder for deployment.                                      | Add deployment only when the project defines an environment and release flow. |
 | `clean`                 | Previews Git and Docker cleanup.                                 | Add project-owned cleanup with a `clean::` rule when needed.                  |
 
-For an ordered aggregate such as `check`, prefer a recipe that invokes each root
-target in sequence:
+Keep `check` as an ordered recipe that invokes each root target in sequence:
 
 ```makefile
 check: # Run all format, lint, type and test checks @Quality
@@ -363,11 +367,9 @@ check: # Run all format, lint, type and test checks @Quality
 
 This order matters when formatting changes files that linting or tests then
 read. Recursive `$(MAKE)` calls propagate Make options, and the repository's
-fail-fast shell makes the aggregate stop at the first failure. A prerequisite
-list such as `check: format lint typecheck test` is suitable when the work is
-independent. GNU Make may run independent prerequisites concurrently when
-parallel execution is enabled. This template currently sets `.NOTPARALLEL`, but
-the recipe still makes the required order explicit if that policy changes.
+fail-fast shell makes the aggregate stop at the first failure. Do not replace
+the recipe with `check: format lint typecheck test`. Extend the component
+targets instead.
 
 #### Compose with root lifecycle targets
 
@@ -386,6 +388,8 @@ python-lint: # Lint Python source @Quality
   uv run ruff check src tests
 
 lint: python-lint
+
+${VERBOSE}.SILENT: python-lint
 ```
 
 The root `Makefile` still owns the public `lint` target and its common recipe.
@@ -496,9 +500,9 @@ The shared Git recipe always covers the whole repository, also when a service
 Makefile runs it. It prints `Git cleanup covers the whole repository at <path>`
 before it previews or deletes anything.
 
-Inspect project-added cleanup recipes before using `make -n clean`. Recursive
-Make recipes can execute even under `-n`, so a dry-run is not a guarantee of no
-side effects. Project-added recipes must implement their own `CONFIRM` guard.
+Use the built-in preview with `CONFIRM=false`. Do not use `make -n clean`: GNU
+Make can still execute recursive recipe lines. Project-added recipes must
+implement their own `CONFIRM` guard. Read those recipes before running them.
 
 ### Git cleanup options
 
@@ -527,23 +531,17 @@ The following examples assume the `my-shiny-app` image directory from
 also runs the Docker cleanup described below. `dir` selects the image directory
 only. Git cleanup still covers the repository.
 
-Preview the commands after checking recursive and project-added recipes:
-
-```shell
-make -n clean DOCKER_IMAGE=my-shiny-app dir=infrastructure/images/my-shiny-app
-```
-
 Preview ignored-file cleanup, then apply it after reviewing the output:
 
 ```shell
-make clean DOCKER_IMAGE=my-shiny-app dir=infrastructure/images/my-shiny-app
+make clean DOCKER_IMAGE=my-shiny-app dir=infrastructure/images/my-shiny-app CONFIRM=false
 make clean DOCKER_IMAGE=my-shiny-app dir=infrastructure/images/my-shiny-app CONFIRM=true
 ```
 
 To include other untracked files, use the same selection for preview and apply:
 
 ```shell
-make clean DOCKER_IMAGE=my-shiny-app dir=infrastructure/images/my-shiny-app UNTRACKED=true
+make clean DOCKER_IMAGE=my-shiny-app dir=infrastructure/images/my-shiny-app UNTRACKED=true CONFIRM=false
 make clean DOCKER_IMAGE=my-shiny-app dir=infrastructure/images/my-shiny-app UNTRACKED=true CONFIRM=true
 ```
 
@@ -552,7 +550,7 @@ The following selection includes ignored files and tracked edits, while keeping
 other untracked files:
 
 ```shell
-make clean DOCKER_IMAGE=my-shiny-app dir=infrastructure/images/my-shiny-app UNSTAGED=true
+make clean DOCKER_IMAGE=my-shiny-app dir=infrastructure/images/my-shiny-app UNSTAGED=true CONFIRM=false
 make clean DOCKER_IMAGE=my-shiny-app dir=infrastructure/images/my-shiny-app UNSTAGED=true CONFIRM=true
 ```
 
@@ -602,7 +600,9 @@ Sample Bash function definition:
 #   foo=[description]
 #   baz=[description, default is 'qux']
 function some-shell-function() {
-    # Function implementation...
+  printf 'foo=%s baz=%s\n' "${foo}" "${baz:-qux}" || return "$?"
+  return 0
+}
 ```
 
 Run Bash function from a terminal:
@@ -681,15 +681,16 @@ expected failures rather than wrapping test functions in `if`, `!`, `&&` or
 
 ## Make and Bash working together 🔗
 
-Sample make target calling a Bash function. Notice that `baz` is going to be
-accessible to the function as it is executed in the same operating system
-process:
+Sample root Make target calling a Bash function. Save the example function in
+`scripts/example/example.lib.sh` to try it. The function can read `baz` because
+it runs in the same shell as the recipe:
 
 ```makefile
-some-target: # Run shell function - mandatory: foo=[description]
-  source scripts/a-suite-of-shell-function
-  baz=qux
-  some-shell-function # 'foo' and 'baz' are accessible by the function
+some-target: # Run an example shell function - mandatory: foo=[value to print] @Development
+  source "$(REPOSITORY_SCRIPTS_DIR)/example/example.lib.sh"
+  baz=qux some-shell-function
+
+${VERBOSE}.SILENT: some-target
 ```
 
 Sample make target calling another make target. In this case a parameter `baz`
@@ -697,9 +698,11 @@ has to be passed as a variable to the make target, which is executed in a child
 process:
 
 ```makefile
-some-target: # Call another target - mandatory: foo=[description]
+some-target: # Call another target - mandatory: foo=[value to pass] @Development
   baz=qux \
     $(MAKE) another-target # 'foo' and 'baz' are passed to the make target
+
+${VERBOSE}.SILENT: some-target
 ```
 
 Run it from a terminal:
@@ -763,9 +766,11 @@ Shell scripts source the library next to the other `source` lines. A Make recipe
 sources it before its first check, because each recipe runs in a new shell:
 
 ```makefile
-my-target: # Example target @Others
+my-target: # Validate an example name - mandatory: name=[name to validate] @Others
   source "$(REPOSITORY_ROOT_DIR)/scripts/cicd/github-actions.lib.sh"
-  [[ -n "${name}" ]] || { print-diagnostic error "name is required, for example: make my-target name=x"; exit 1; }
+  [[ -n "$${name:-}" ]] || { print-diagnostic error "name is required, for example: make my-target name=x"; exit 1; }
+
+${VERBOSE}.SILENT: my-target
 ```
 
 The library sets `set -euo pipefail`. Avoid `grep -q` at the end of a pipe after

@@ -48,8 +48,8 @@ the commands below:
 
 ```shell
 source scripts/docker/docker.lib.sh
-COMPOSE_PYTHON_IMAGE=$(name=python docker-get-image-version-and-pull)
-export COMPOSE_PYTHON_IMAGE
+python_image="$(name=python docker-get-image-version-and-pull)"
+export COMPOSE_PYTHON_VERSION="${python_image#python:}"
 mkdir -p infrastructure/compose-demo
 ```
 
@@ -62,12 +62,12 @@ Create `infrastructure/compose-demo/index.html`:
 Create `infrastructure/compose-demo/Dockerfile`:
 
 ```dockerfile
-ARG PYTHON_IMAGE
-FROM ${PYTHON_IMAGE}
+ARG PYTHON_VERSION=3.15.3-slim
+FROM python:${PYTHON_VERSION}
 WORKDIR /srv
 COPY index.html .
-USER 65534:65534
 EXPOSE 8000
+USER 65534:65534
 CMD ["python", "-m", "http.server", "8000", "--bind", "0.0.0.0"]
 ```
 
@@ -80,8 +80,8 @@ services:
     build:
       context: .
       args:
-        PYTHON_IMAGE:
-          ${COMPOSE_PYTHON_IMAGE:?Export the pinned Python image first}
+        PYTHON_VERSION:
+          ${COMPOSE_PYTHON_VERSION:?Export the pinned Python version first}
     ports:
       - "127.0.0.1:8080:8000"
     healthcheck:
@@ -96,10 +96,12 @@ services:
       retries: 15
 ```
 
-Check the Compose configuration, build and start the service:
+Check the Compose configuration and lint the Dockerfile before building and
+starting the service:
 
 ```shell
 docker compose -f infrastructure/compose-demo/compose.yaml config --quiet
+make docker-lint dir=infrastructure/compose-demo
 make docker-compose-build dir=infrastructure/compose-demo project=template-demo
 make docker-compose-up dir=infrastructure/compose-demo project=template-demo
 make docker-compose-status dir=infrastructure/compose-demo project=template-demo
@@ -110,9 +112,9 @@ The request should return `<h1>Compose is running</h1>`. The service is bound to
 the local machine. The explicit platform matches the template's helper-image
 pulls and may use emulation on an ARM machine.
 
-Compose builds the Dockerfile directly. It does not run the template's image
-linting, `Dockerfile.effective` generation, version tagging or metadata helpers.
-This example passes the pinned base image as a build argument explicitly. See
+Compose builds the source Dockerfile directly. It does not run the template's
+image helpers. The separate lint step checks a generated `Dockerfile.effective`.
+The Compose build gets the same pin explicitly through `PYTHON_VERSION`. See
 [Build Docker images](Build_Docker_images.md) when using those helpers to build
 images separately, then reference the resulting image in your Compose file.
 
@@ -201,7 +203,7 @@ COMPOSE_FILE=infrastructure/compose-demo/compose.yaml:infrastructure/compose-dem
 
 An explicit `project` overrides `COMPOSE_PROJECT_NAME`. Without it, Compose
 chooses its usual project name. Keep any local environment files containing
-secrets out of Git. The example's `COMPOSE_PYTHON_IMAGE` is an image reference,
+secrets out of Git. The example's `COMPOSE_PYTHON_VERSION` is a tag and digest,
 not a secret. Export it again when opening a new shell, including before running
 `down`, because Compose validates the configuration for that command.
 

@@ -84,13 +84,13 @@ upstream and record approved local exceptions in the pull request.
 Real-Docker suites need a running Docker daemon and their pinned images. Suites
 that stub Docker can run without the daemon.
 
-If a test cannot run because a tool or service is missing, exit with status `77`
-and print a line starting with `PREREQUISITE:` that names it and how to check
-it. `test-isolate-path` does this for you. The runner then reports the test as
-`UNAVAILABLE`, not `FAIL`. That is still not a pass. A Make aggregate returns
-failure when any selected suite is unavailable or fails. A direct runner call
-returns 77 when unavailable prerequisites are the only problem. A genuine
-failure takes precedence.
+If a test cannot run because a tool or service is missing, print a line to
+stderr starting with `PREREQUISITE:` that names it and how to check it, then
+return `77` from the test function. `test-isolate-path` does this for you. The
+runner then reports the test as `UNAVAILABLE`, not `FAIL`. That is still not a
+pass. A Make aggregate returns failure when any selected suite is unavailable or
+fails. A direct runner call returns 77 when unavailable prerequisites are the
+only problem. A genuine failure takes precedence.
 
 ## Write a small suite 📝
 
@@ -99,15 +99,30 @@ Create `scripts/developer-tools/check-version.lib.sh`:
 ```shell
 #!/usr/bin/env bash
 
+set -euo pipefail
+
+# Validate and print a tool version.
+#
+# Usage:
+#   $ source ./scripts/developer-tools/check-version.lib.sh
+
+# ==============================================================================
+
 # shellcheck disable=SC1091
 source "$(dirname "${BASH_SOURCE[0]}")/../cicd/github-actions.lib.sh"
 
+# Print the supplied version or report a missing value.
+# Arguments:
+#   $1=[tool version]
 function check-version() {
-  if [[ -z "${1:-}" ]]; then
+  local version="${1:-}"
+  if [[ -z "$version" ]]; then
     print-diagnostic error "version is required"
     return 2
   fi
-  printf 'Checking tool version %s\n' "$1"
+
+  printf 'Checking tool version %s\n' "$version" || return "$?"
+  return 0
 }
 ```
 
@@ -119,28 +134,74 @@ Create `scripts/developer-tools/tests/check-version.test.sh`:
 
 set -euo pipefail
 
-# shellcheck disable=SC1091
+# Test version validation without running an external tool.
+#
+# Usage:
+#   $ ./scripts/developer-tools/tests/check-version.test.sh
+#
+# Options:
+#   VERBOSE=true  # Show all the executed commands, default is 'false'
+#
+# Exit codes:
+#   0 - All tests passed
+#   Other - A test or the harness failed, or a prerequisite was unavailable
+
+# ==============================================================================
+
 source "$(dirname "${BASH_SOURCE[0]}")/../../tests/test.lib.sh"
-# shellcheck disable=SC1091
 source "$(dirname "${BASH_SOURCE[0]}")/../check-version.lib.sh"
 
-cd "$(git rev-parse --show-toplevel)"
+# Run the version validation tests from the repository root.
+function main() {
+  cd "$TEST_REPO_ROOT" || return "$?"
+  test-run-suite test-check-version-with-value test-check-version-without-value
+  return 0
+}
+
+# ==============================================================================
 
 function test-check-version-with-value() {
-  test-capture check-version "1.2.3"
+  # Arrange
+  local version='1.2.3'
+  # Act
+  test-capture check-version "$version"
+  # Assert
   assert-equal 0 "$TEST_STATUS" "exit status"
-  assert-equal "Checking tool version 1.2.3" "$TEST_STDOUT" "version"
+  assert-equal "Checking tool version $version" "$TEST_STDOUT" "version"
   assert-equal "" "$TEST_STDERR" "stderr"
+  return 0
 }
 
 function test-check-version-without-value() {
+  # Arrange: omit the version argument.
+  # Act
   test-capture check-version
+  # Assert
   assert-equal 2 "$TEST_STATUS" "exit status"
   assert-equal "" "$TEST_STDOUT" "stdout"
   assert-contains "$TEST_STDERR" "version is required"
+  return 0
 }
 
-test-run-suite test-check-version-with-value test-check-version-without-value
+# ==============================================================================
+
+# Check whether the supplied argument represents a true boolean value.
+# Arguments:
+#   $1=[value to evaluate]
+function is-arg-true() {
+  local value="$1"
+  if [[ "$value" =~ ^(true|yes|y|on|1|TRUE|YES|Y|ON)$ ]]; then
+    return 0
+  else
+    return 1
+  fi
+}
+
+# ==============================================================================
+
+is-arg-true "${VERBOSE:-false}" && set -x
+main "$@"
+exit 0
 ```
 
 The ShellCheck directives account for sourced files and test functions called
@@ -200,22 +261,35 @@ To test code that reports a missing prerequisite, capture it and assert status
 
 The harness creates a fresh `STUB_DIR` at the front of each test's `PATH`. Use
 `test-stub` to replace a command with a small Bash body and record its
-arguments. This example exercises the existing Compose status helper without
-starting Docker:
+arguments. To exercise the Compose status helper without starting Docker, first
+source its library alongside the other suite imports:
+
+```shell
+source "$(dirname "${BASH_SOURCE[0]}")/../../docker/docker.lib.sh"
+```
+
+Isolate the path before creating the Docker stub:
 
 ```shell
 function test-compose-status() {
-  source "$TEST_REPO_ROOT/scripts/docker/docker.lib.sh"
+  # Arrange
+  test-isolate-path
   mkdir -p "$TEST_TMP/compose"
   printf 'services: {}\n' > "$TEST_TMP/compose/compose.yaml"
   test-stub docker 'exit 0'
 
-  compose_dir="$TEST_TMP/compose" project=guide-demo \
+  # Act
+  file='' \
+  compose_dir="$TEST_TMP/compose" \
+  project=guide-demo \
     test-capture docker-compose-status
 
+  # Assert
   assert-equal 0 "$TEST_STATUS" "exit status"
+  assert-equal "" "$TEST_STDERR" "stderr"
   assert-stub-called docker "compose version"
   assert-stub-called docker "compose --project-name guide-demo ps"
+  return 0
 }
 ```
 

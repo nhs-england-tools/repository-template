@@ -57,7 +57,7 @@ The Docker image targets are:
 
 | Target                           | What it does                                                                                        |
 | -------------------------------- | --------------------------------------------------------------------------------------------------- |
-| `make docker-bake-dockerfile`    | Generates `Dockerfile.effective` and `.version` in the image directory. It does not build an image  |
+| `make docker-bake-dockerfile`    | Generates `Dockerfile.effective` and, if `VERSION` exists, `.version`. It does not build an image   |
 | `make docker-lint`               | Bakes the effective files, then runs Hadolint over `Dockerfile.effective`                           |
 | `make docker-build`              | Bakes and lints, then builds from `Dockerfile.effective` and applies every version tag and `latest` |
 | `make docker-run`                | Runs the image's primary tag. Accepts `cmd` and `args`                                              |
@@ -91,17 +91,18 @@ flowchart LR
 You maintain the `Dockerfile` and the optional `VERSION` file in the image
 directory. The **bake** stage combines them with the base image pins in
 `mise.toml` and the label template in `Dockerfile.metadata`. It writes
-`Dockerfile.effective` and `.version` next to your files. **Lint** runs Hadolint
-over the effective file, so it checks exactly what will be built. **Build** runs
-`docker build` against the effective file and tags the result with every version
-in `.version`, plus `latest`. From there you can **run** the image locally or
-**push** its tags to a registry.
+`Dockerfile.effective` next to your files and generates `.version` if `VERSION`
+exists. **Lint** runs Hadolint over the effective file, so it checks exactly
+what will be built. **Build** runs `docker build` against the effective file and
+tags the result with `latest` and any versions in `.version`. From there you can
+**run** the image locally or **push** its tags to a registry.
 
 Bake, lint and build are Make targets with dependencies. `make docker-build`
 depends on `make docker-lint`, which depends on `make docker-bake-dockerfile`. A
 build therefore always starts from a freshly generated and linted Dockerfile.
-`make docker-run` and `make docker-push` do not rebuild. They use the tags
-recorded in `.version` by the last bake.
+`make docker-run` and `make docker-push` do not rebuild. They use `latest` when
+the image has no version tags. With a `.version` file, `docker-run` uses its
+first tag and `docker-push` pushes all its tags plus `latest`.
 
 ### Image cleanup
 
@@ -248,14 +249,20 @@ somewhere else, see
    content:
 
    ```dockerfile
-   FROM python
+   ARG PYTHON_VERSION=3.15.3-slim
+   FROM python:${PYTHON_VERSION}
 
    WORKDIR /app
 
    COPY ./main.py .
 
+   USER 65534:65534
    CMD ["python", "main.py"]
    ```
+
+   The helper replaces the readable `PYTHON_VERSION` default with the Python tag
+   and digest from `mise.toml`. The app uses the base image's non-root `nobody`
+   user.
 
    Note the path in the `COPY` instruction. The Dockerfile is stored in a
    subdirectory, but Docker uses the repository root as the build context, so
@@ -268,31 +275,13 @@ somewhere else, see
    Run Hadolint over the Dockerfile to check for common anti-patterns:
 
    ```shell
-   $ DOCKER_IMAGE=my-shiny-app make docker-lint
-   /workdir/./infrastructure/images/my-shiny-app/Dockerfile.effective:1 DL3006 warning: Always tag the version of an image explicitly
-   make[1]: *** [scripts/docker/docker.lib.mk:71: _docker] Error 1
-   make: *** [scripts/docker/docker.lib.mk:52: docker-lint] Error 2
+   DOCKER_IMAGE=my-shiny-app make docker-lint
    ```
 
-   Notice two things in the output. First, Hadolint reports against
-   `Dockerfile.effective`, not your Dockerfile. The lint target bakes the
-   effective file first, then checks exactly what will be built. Second, a
-   warning fails the target. That is deliberate. `make docker-build` runs the
-   lint first, so an image with Hadolint findings never gets built.
-
-   Here, Hadolint found that the Dockerfile does not specify which version of
-   the `python` image to use. Change its first line to:
-
-   ```dockerfile
-   FROM python:3.15.2-slim
-   ```
-
-   Run `DOCKER_IMAGE=my-shiny-app make docker-lint` again. It now prints nothing
-   and succeeds.
-
-   A literal tag like this is not pinned to a digest. It keeps the quick start
-   short, but the template's convention is the pinned form. See
-   [Build with a pinned base image](#build-with-a-pinned-base-image).
+   The lint target bakes `Dockerfile.effective` first, then checks what will be
+   built. Hadolint reports against the generated file. Fix any findings in the
+   source Dockerfile and rerun lint. An error, warning or info finding blocks
+   `make docker-build`.
 
 4. **Build the image.**
 
@@ -397,8 +386,8 @@ so use `-C` when the service directory should be the build context.
 
 ### Build with a pinned base image
 
-The quick start used a literal tag. This walkthrough shows the template's
-convention, where the base image comes from a pin in `mise.toml`.
+The quick start used the Python pin. This walkthrough uses the same convention
+with Node and shows how to verify the generated pin before building.
 
 Automatic pinning keeps builds on the base-image content your team has chosen
 and reviewed. A publisher can move a tag, but cannot replace the content
@@ -423,8 +412,9 @@ after the setup described in [Overview](#overview-).
    `infrastructure/images/node-tool/Dockerfile`:
 
    ```dockerfile
-   ARG NODE_VERSION=26.12.0-slim
+   ARG NODE_VERSION=26.15.0-slim
    FROM node:${NODE_VERSION}
+   USER 1000:1000
    CMD ["node", "--version"]
    ```
 
@@ -434,10 +424,10 @@ after the setup described in [Overview](#overview-).
    ${yyyy}${mm}${dd}-${hash}
    ```
 
-   The source has a readable tag and a command that prints the Node version. Its
-   `ARG` default is a real tag, so the source Dockerfile still builds without
-   the helper. The `FROM node:${NODE_VERSION}` form lets the helper apply the
-   `node` pin. The `VERSION` pattern will give your new image a date-and-commit
+   The source runs as the base image's non-root `node` user and prints the Node
+   version. Its `ARG` default is a real tag, so the source Dockerfile still
+   builds without the helper. The `FROM node:${NODE_VERSION}` form lets the
+   helper apply the `node` pin. The `VERSION` pattern adds a date-and-commit
    tag.
 
 3. **Generate the effective Dockerfile and check its pin.**
@@ -457,8 +447,9 @@ after the setup described in [Overview](#overview-).
    the illustrative values:
 
    ```dockerfile
-   ARG NODE_VERSION=26.13.1-slim@sha256:<digest>
+   ARG NODE_VERSION=26.15.0-slim@sha256:<digest>
    FROM node:${NODE_VERSION}
+   USER 1000:1000
    CMD ["node", "--version"]
    ```
 
@@ -751,10 +742,11 @@ required pinned base and tool images support every chosen platform.
 
 ### `Dockerignore` file
 
-If you need to exclude files from a `COPY` command, put a
+When your Dockerfile copies a directory, put a
 [`Dockerfile.dockerignore`](https://docs.docker.com/build/building/context/#filename-and-location)
-file next to the relevant `Dockerfile`. Patterns are relative to the build
-context, which is the directory Make runs in, normally the repository root.
+file next to it to exclude files that the build does not need. Patterns are
+relative to the build context, which is the directory Make runs in, normally the
+repository root.
 
 The helper copies the file to `Dockerfile.effective.dockerignore`, so the build
 from `Dockerfile.effective` applies it. With Podman, this needs version 5.0.0 or

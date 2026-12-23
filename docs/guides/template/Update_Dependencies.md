@@ -125,18 +125,17 @@ Dependabot checks Dockerfiles and Docker Compose files daily for version
 updates, with a seven-day cooldown. GitHub does not support Dependabot security
 updates for Docker Compose. Review upstream security advisories separately.
 
-The `[_.docker]` table lets the scripts run the same tools in containers when
-they are not installed natively, so each image must run the same version as its
-mise tool. The `make toolchain-outdated` and `make toolchain-upgrade` targets do
-not touch `[_.docker]`. After a `[tools]` change, update any matching image pin
-by hand.
+The `[_.docker]` table pins helper images and application base images.
+Container-capable checks use their helper images by default, even when the
+native tools are installed. The `make toolchain-outdated` and
+`make toolchain-upgrade` targets do not touch `[_.docker]`.
 
-**The rule:** the version in each `[_.docker]` entry equals the version of the
-matching `[tools]` entry, allowing for the image's tag spelling (for example a
-`v` prefix or a `-slim` suffix). The comment beside each pin names the matching
-tool. Tools with no `[_.docker]` entry need nothing. The Dockerfile base images
-are resolved from `[_.docker]` by
-[docker.lib.sh](../../../scripts/docker/docker.lib.sh).
+**The rule:** if an image mirrors a tool in `[tools]`, keep their versions
+equal, allowing for the image's tag spelling (for example a `v` prefix or a
+`-slim` suffix). Update the matching image pin by hand after a `[tools]` change.
+An application base image does not need a `[tools]` entry. Manage its tag and
+digest as described in
+[Build Docker images](Build_Docker_images.md#pin-a-new-base-image).
 
 For each changed tool, find the matching image tag and obtain its digest:
 
@@ -226,12 +225,12 @@ Homebrew changes are local to your machine and are not part of the pull request.
 
 ## Verify the Update ✅
 
-Review all version, SHA, digest and lockfile changes. Confirm that every
-`[_.docker]` version matches its `[tools]` entry. For each changed image pin,
-set `image` to the image name, `digest` to the complete digest including
-`sha256:`, and `platform` to the required OS and architecture, for example
-`linux/amd64`. Pull the pinned image into the local Docker cache, then inspect
-the requested platform. The inspect option requires Docker API 1.49 or later:
+Review all version, SHA, digest and lockfile changes. Confirm that each tool
+image matches the tool it mirrors in `[tools]`. For each changed image pin, set
+`image` to the image name, `digest` to the complete digest including `sha256:`,
+and `platform` to the required OS and architecture, for example `linux/amd64`.
+Pull the pinned image into the local Docker cache, then inspect the requested
+platform. The inspect option requires Docker API 1.49 or later:
 
 ```shell
 docker pull --platform "$platform" "$image@$digest"
