@@ -1,5 +1,5 @@
 # Minimum mise CLI version for developers; CI/CD pins the exact same version, SEE: .github/workflows/cicd-1-pull-request.yaml
-min_version = "2026.12.7"
+min_version = "2026.12.12"
 
 [settings]
 lockfile = true
@@ -11,12 +11,12 @@ locked_verify_provenance = true
 locked = true
 
 [tools]
-editorconfig-checker = "4.0.2"
+editorconfig-checker = "4.1.0"
 gitleaks = "8.30.1"
-hadolint = "2.16.1"
+hadolint = "2.17.0"
 jq = "1.8.2"
 lychee = "0.24.2"
-node = "26.15.0"
+node = "26.15.1"
 "npm:markdownlint-cli" = "0.50.1"
 "npm:prettier" = "3.10.3"
 pre-commit = "4.7.0"
@@ -34,14 +34,14 @@ yq = "4.55.1"
 # markdownlint-cli, SEE: https://github.com/igorshubovych/markdownlint-cli/pkgs/container/markdownlint-cli keep in sync with the markdownlint-cli version above
 "ghcr.io/igorshubovych/markdownlint-cli" = "v0.50.1@sha256:a5c590cf2782823187f45dc49c40c0e51c7343133b0a3a49b293767e58f88767"
 # hadolint, SEE: https://hub.docker.com/r/hadolint/hadolint/tags keep in sync with the hadolint version above
-"hadolint/hadolint" = "v2.16.1-alpine@sha256:852e4609764fec1b365d00938c39b88e985ed0cee41232a0a7650806f785965c"
+"hadolint/hadolint" = "v2.17.0-alpine@sha256:4bddb3dfc0f5183dfd32ddd0d63b4371a472b1845dd967aef63bc2cd7a89a480"
 # shellcheck, SEE: https://hub.docker.com/r/koalaman/shellcheck/tags keep in sync with the shellcheck version above
 "koalaman/shellcheck" = "v0.12.0@sha256:58f379f5dc85dd049c9795f66706745f7cf9c8638f5149f4a5b87c0d42de4149"
 # lychee, SEE: https://hub.docker.com/r/lycheeverse/lychee keep in sync with the lychee version above
 "lycheeverse/lychee" = "0.24.2@sha256:e2d19e57cf6ab037026f20b8e449a1f30d9d7f81eef4194763aab2eab20bd28d"
 # editorconfig-checker, SEE: https://hub.docker.com/r/mstruebing/editorconfig-checker/tags keep in sync with the editorconfig-checker version above
-"mstruebing/editorconfig-checker" = "4.0.2@sha256:2ba6232bfa0058f72f5f7d7816711590aa764afab1542af30b3ecb4553587918"
+"mstruebing/editorconfig-checker" = "4.1.0@sha256:497e2ac9684b4e4655b354931d2564b41444be894ec3b657e3df6e4d1fb69fe5"
 # node, SEE: https://hub.docker.com/_/node/tags keep in sync with the node version above
-"node" = "26.15.0-slim@sha256:d1bc497dd8ceb2b022365a924f667bca16d1cfe64079911ede70f426a8346818"
+"node" = "26.15.1-slim@sha256:a74d637856659a6f5bb7e8e815a0c9c0be1901711ae0d0279c1e8a53e8d0c27e"
 # python, SEE: https://hub.docker.com/_/python/tags keep in sync with the python version above
 "python" = "3.15.3-slim@sha256:614f36057c9e5cc2d5e0f537d9e6986170e27bc010d05aefe969ab3e11da9f5f"

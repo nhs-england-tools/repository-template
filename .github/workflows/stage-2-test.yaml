@@ -64,7 +64,7 @@ jobs:
         with:
           persist-credentials: false
       - name: "🧰 Set up mise"
-        uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
           version: ${{ inputs.mise_version }}
           install: true
@@ -112,7 +112,7 @@ jobs:
           fi
       - name: "🔬 Perform static analysis"
         if: env.HAS_SONAR_CONFIGURATION == 'true'
-        uses: SonarSource/sonarqube-scan-action@70bad232163b09d998ea0707ee80c0ec80798c16 # v8.5.1
+        uses: SonarSource/sonarqube-scan-action@df8fcbf68e4d0aa897a60b23717c13dec6bfe079 # v9.0.0
         with:
           # Each adopting Engineering team maintains sonar.*.coverage.reportPaths
           # and sonar.exclusions for its tests and generated files.
